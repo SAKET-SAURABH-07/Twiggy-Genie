@@ -188,6 +188,7 @@ export function createSarvamClient(options: SarvamClientOptions): LlmClient {
 
   return {
     provider: 'sarvam',
+    recoveryModel: config.recoveryModel === undefined ? config.model : config.recoveryModel,
 
     isConfigured(): boolean {
       return typeof config.apiKey === 'string' && config.apiKey.length > 0 && !config.apiKey.startsWith('gsk_')
@@ -213,21 +214,24 @@ export function createSarvamClient(options: SarvamClientOptions): LlmClient {
         )
       }
 
+      const recovering = params.purpose === 'recovery'
+      const model = recovering ? config.recoveryModel ?? config.model : config.model
       const wantStream = typeof params.onTextDelta === 'function'
       const maxTokens = Math.max(params.maxOutputTokens ?? SARVAM_MIN_MAX_TOKENS, SARVAM_MIN_MAX_TOKENS)
       const bodyPayload: Record<string, unknown> = {
-        model: config.model,
+        model,
         messages: buildSarvamMessages(params.instructions, params.input),
         max_tokens: maxTokens,
       }
-      if (config.reasoningEffort) {
+      // The conversations model never reasons, so the setting is left out for any separate recovery model.
+      if (config.reasoningEffort && model === config.model) {
         // Sarvam switches reasoning off with an explicit null, not with a string.
         bodyPayload['reasoning_effort'] = config.reasoningEffort === 'none' ? null : config.reasoningEffort
       }
       if (params.temperature !== undefined) {
         bodyPayload['temperature'] = params.temperature
       }
-      if (params.tools && params.tools.length > 0) {
+      if (!recovering && params.tools && params.tools.length > 0) {
         bodyPayload['tools'] = buildSarvamTools(params.tools)
         bodyPayload['tool_choice'] = 'auto'
       }
@@ -308,8 +312,9 @@ export function createSarvamClient(options: SarvamClientOptions): LlmClient {
           const decoder = new TextDecoder()
           let buffer = ''
           let id = ''
-          let model = config.model
-          let status = 'completed'
+          let servedBy = model
+          // Until the provider says how the reply ended, it has not ended properly.
+          let status = 'interrupted'
           let streamedText = ''
           let usage: LlmUsage = emptyLlmUsage()
           const toolAcc = new Map<number, { id: string; name: string; args: string }>()
@@ -332,7 +337,7 @@ export function createSarvamClient(options: SarvamClientOptions): LlmClient {
               )
             }
             if (typeof evt['id'] === 'string' && !id) id = evt['id']
-            if (typeof evt['model'] === 'string') model = evt['model']
+            if (typeof evt['model'] === 'string') servedBy = evt['model']
             if (evt['usage']) usage = parseChatUsage(evt['usage'])
 
             const choices = evt['choices']
@@ -366,7 +371,8 @@ export function createSarvamClient(options: SarvamClientOptions): LlmClient {
 
           try {
             while (true) {
-              const { done, value } = await reader.read()
+              // A lost connection ends the reply here; what arrived is returned as interrupted.
+              const { done, value } = await reader.read().catch(() => ({ done: true as const, value: undefined }))
               if (done) break
               buffer += decoder.decode(value, { stream: true })
               const lines = buffer.split(/\r?\n/)
@@ -390,19 +396,19 @@ export function createSarvamClient(options: SarvamClientOptions): LlmClient {
           const functionCalls: LlmFunctionCall[] = []
           for (const idx of [...toolAcc.keys()].sort((a, b) => a - b)) {
             const entry = toolAcc.get(idx)!
-            if (entry.id && entry.name) {
-              functionCalls.push({
-                callId: entry.id,
-                name: entry.name,
-                ...parseToolArguments(entry.args),
-              })
+            // A call without its name or id is not whole, and neither is the reply it belongs to.
+            if (!entry.id || !entry.name) {
+              status = 'interrupted'
+              continue
             }
+            functionCalls.push({ callId: entry.id, name: entry.name, ...parseToolArguments(entry.args) })
           }
 
-          return { id, status, model, text: streamedText, functionCalls, usage }
+          return { id, status, model: servedBy, text: streamedText, functionCalls, usage }
         }
 
-        const rawText = await response.text()
+        const rawText = await response.text().catch(() => null)
+        if (rawText === null) return { id: '', status: 'interrupted', model, text: '', functionCalls: [], usage: emptyLlmUsage() }
         let parsedJson: unknown
         try {
           parsedJson = JSON.parse(rawText)

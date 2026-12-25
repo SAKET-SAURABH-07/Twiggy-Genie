@@ -13,7 +13,8 @@ import { createSimulatorRoutes } from '../api/simulator.ts'
 import { createVoiceRoutes } from '../api/voice.ts'
 import { createWeather } from '../domain/suggestions.ts'
 import { createSarvamVoice, type VoiceClient } from '../domain/voice.ts'
-import { createUserRoutes } from '../api/users.ts'
+import type { ClientAddressConfig } from '../api/client-ip.ts'
+import { createUserRoutes, type AccountLimits } from '../api/users.ts'
 import { createDatabaseTokenVerifier } from '../db/auth-token-verifier.ts'
 import type { Database } from '../db/client.ts'
 import { createTokenVerifier, type TokenRecord, type TokenVerifier } from '../domain/auth.ts'
@@ -53,13 +54,17 @@ export type AppOptions = {
   groqClient?: LlmClient
   /** Price per million tokens for cost reporting; unknown cost is reported as null. */
   pricing?: LlmPricing | null
-  /** Who may record the approval `place_order` needs over MCP. Defaults to the app only. */
+  /** What `place_order` accepts over MCP. Defaults to `client`: the client's unverified word. `app` needs approval rows. */
   placeOrderConsent?: PlaceOrderConsent
   /** Speech in and out. Defaults to Sarvam when its key is set. */
   voice?: VoiceClient
   /** Used only to ask the weather service. Left out (tests), suggestions use the time of day. */
   weatherFetch?: typeof fetch
   publicBaseUrl?: string
+  /** How to tell callers apart for the limits on new accounts. */
+  clientAddress?: ClientAddressConfig
+  /** Overrides the limits on new accounts (tests). */
+  accountLimits?: Partial<AccountLimits>
 }
 
 const DEFAULT_GROQ_CONFIG: GroqConfig = {
@@ -189,7 +194,7 @@ export function createApp(options: AppOptions) {
   if (options.db) {
     // REST commerce routes ALWAYS use DB-backed bearer auth (no static AUTH_TOKENS fallback).
     const restVerifier = options.dbVerifier ?? createDatabaseTokenVerifier(options.db)
-    app.route('/api', createUserRoutes(options.db, restVerifier))
+    app.route('/api', createUserRoutes(options.db, restVerifier, { limits: options.accountLimits, clientAddress: options.clientAddress }))
     app.route('/api', createCatalogueRoutes(options.db, restVerifier, clock))
     app.route('/api', createCartRoutes(options.db, restVerifier, clock))
     app.route('/api', createOrderRoutes(options.db, restVerifier, clock))

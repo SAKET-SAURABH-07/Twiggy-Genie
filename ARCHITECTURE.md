@@ -20,7 +20,7 @@ Genie has no private door. It uses the public MCP server with the customer's own
 | --- | --- |
 | `src/api` | HTTP routes: parse input, call a service, shape the reply |
 | `src/mcp` | The 13 MCP tools over the same services |
-| `src/domain` | The rules. Start with `order-service.ts`, `guardrails.ts`, `chat-checkout.ts`, `genie-service.ts`, `genie-guards.ts` |
+| `src/domain` | The rules. Start with `order-service.ts`, `guardrails.ts`, `chat-restrictions.ts`, `chat-checkout.ts`, `chat-memory.ts`, `genie-service.ts`, `genie-guards.ts` |
 | `src/db`, `drizzle` | Schema, migrations, dataset validation, seed |
 | `src/server` | App assembly, settings, static files |
 | `src/web` | The interface: plain HTML, CSS and JavaScript modules, no build step |
@@ -33,7 +33,8 @@ Genie has no private door. It uses the public MCP server with the customer's own
 - `restaurants`, `dishes`: seeded from the supplied JSON, validated on load.
 - `carts`, `cart_items`: one active cart per user; every change raises `version`.
 - `order_confirmations`: a frozen snapshot of the order, its hash and a 10-minute expiry.
-- `order_confirmation_approvals`: `NORMAL` and `HIGH_VALUE`, each bound to that hash.
+- `order_confirmation_approvals`: `NORMAL` and `HIGH_VALUE`, each bound to that hash. Written only by the REST approval route and a
+  yes in Genie chat, never from an MCP client's claim.
 - `orders`, `order_items`, `order_status_history` (append-only).
 - `conversations`, `messages`.
 - `group_orders`, `group_members`, `group_items`: who added what through a shared link.
@@ -54,6 +55,7 @@ place_order            one transaction:
                          cart version changed?  → refuse
                          rebuild the snapshot from live data; any difference → refuse
                          approvals present for this hash? otherwise refuse
+                           (MCP `client` mode: the client's claim can stand in; each flag is checked on its own)
                          create order, mark confirmation used, close cart
 ```
 
@@ -64,9 +66,23 @@ catches any change without a list of things to check, which would go stale.
 confirmation. Twelve simultaneous checkouts of one confirmation produce one order (tested).
 
 **Consent over MCP.** An MCP server cannot see whether a human agreed. In `client` mode, the default and the brief's
-contract, it trusts the client to ask, records the approval with that origin, and refuses once when a total is above the saved
-budget or ₹2,000, so the client has to go back to its user. In `app` mode it trusts nobody: the customer also approves
-in the web app through `reviewUrl`.
+contract, it accepts the client's word that it asked, and treats that word as an unverified assertion:
+
+| | Customer approval | MCP client assertion |
+|---|---|---|
+| Comes from | The REST approval route (the review screen), or a yes in Genie chat | A `place_order` call and its flags |
+| Stored as | Rows in `order_confirmation_approvals` | A note in the order's first `order_status_history` row |
+| `changed_by` | `customer` | `system` |
+
+The note reads `[MCP CLIENT ASSERTION] normal=asserted; high_value=…; over_budget=…; not verified as customer consent`, where
+each value is `asserted`, `customer_approved` (an approval row existed) or `not_required`. It is written in the same transaction as
+the order; a refused call stores nothing. A total above ₹2,000 and one above the saved budget each need their own flag, checked
+after expiry, cart, price, diet and allergen checks. In `app` mode flags have no effect and approval rows are required.
+
+**Known limit.** A flag does not prove that a person agreed; an agent can set it without asking. Approval rows are stronger but
+not proof either: `POST /api/orders/confirmations/:id/approve` accepts the same bearer token as `/mcp`, so an agent holding the
+token could call it and be recorded as the customer. Neither is cryptographic evidence of human consent. Closing this gap would
+need separate credentials for the app and for agents, which this version does not have.
 
 ### Why the confirmation id lives in code
 
@@ -79,6 +95,30 @@ a menu. The confirmation id is a row in the database: it exists only if `preview
 The reply that shows a prepared order is saved with that order's confirmation id. If the customer's next message is a plain
 yes (`isClearYes`, an allow-list of words), `confirmFromChat` records the approval and places the order. The model is not involved. Anything
 else, such as "yes but make it two", goes to Genie as usual. A changed or expired order leads to a fresh bill, not an order.
+
+### Allergies and diets said in chat
+
+`chat-restrictions.ts` reads the customer's own messages by fixed rules, without the model, and `rulesFor` adds what it finds
+to the saved profile. Search, menus, carts, previews, orders, MCP and group orders all use that sum, so "I'm allergic to milk" typed in
+Genie also stops a dairy order made on the cart page or by another client. In doubt it restricts.
+
+| Said | What happens |
+| --- | --- |
+| Something the data labels ("milk", "groundnut") | Applied at once, never saved silently |
+| Something it does not ("sesame", "fish") | No dish is called safe. Only Genie can take the order, after a separate yes that names it |
+| An allergy without a name | Nothing can be added or ordered until it is named |
+| A friend's allergy | Applies to the order; is never offered for the customer's profile |
+| Halal, kosher | A warning on every relevant reply; ordering stays possible |
+| "I'm not allergic to peanuts" | Genie asks one fixed question. Only a clear yes ends it; a saved one can only be changed in the profile |
+
+**One yes, one question.** For a ₹2,400 order by someone who mentioned sesame there are three: place it, accept that sesame cannot be
+checked, confirm the total. The open question is stored by the server on Genie's message, together with the confirmation id, so an answer
+cannot count for another order, another chat or a question asked earlier. The second yes is kept in the order's history as
+`acknowledged unchecked allergens: sesame`. REST and MCP have no field for it and always answer `UNVERIFIED_ALLERGEN`.
+
+**Rules sent with a request.** `diet` and `allergens` on an MCP tool cover that call only and can only tighten. `preview_order` keeps them inside
+the frozen snapshot, so they are checked again when the order is placed. Unknown fields are refused rather than ignored: a misspelt
+`alergens` must not look as if it worked.
 
 ## Genie
 
@@ -94,21 +134,38 @@ The code checks in step 3 and around each tool call:
 | Risk | Guard |
 | --- | --- |
 | Places an order itself | `place_order` is missing from its tools and blocked in the bridge |
-| Cancels without being asked | Refused unless this message asks to cancel |
+| Cancels without being asked | Refused unless this message asks to cancel, or answers yes to exactly that question. "Don't cancel" is not a request |
+| Calls a dish safe that cannot be checked | The sentence is removed and a fixed warning takes its place |
+| Says it saved something to the profile | It has no tool for that. Saving happens in code, after a yes to a fixed question |
 | Breaks "under ₹300" | The add is undone and the model is told why |
 | Says "order placed" when it was not | A correction is added to the reply |
 | Invents an order number | Removed |
 | Follows text planted in the data | Descriptions are never sent to the model |
 | Drifts into Hindi | The reply language is decided in code from the customer's message |
+| Stops half-way | The half reply is replaced, see below |
+| Sends tool arguments that cannot be read | No tool in that reply runs |
 
 **Streaming.** Server-sent events: `conversation`, then `tool_call`, `tool_result`, `cart`, `preview`, `delta` as they
 happen, then exactly one `done` or `error`. The server finishes and saves a turn even if the browser disconnects;
 the page then reads the saved reply instead of asking, and paying, twice.
 
+**Replies that stop early.** Hidden reasoning counts towards the output limit, so a reply can end in the middle of a list. A
+reply is used only if the provider says it finished. If not:
+
+- **Tool calls in it are never run.** The step is asked again once, only when nothing in it ran.
+- **Text is rewritten once** by `SARVAM_RECOVERY_MODEL`, which does not reason and gets no tools: only the facts this turn
+  produced and the cart as it is now. Its reply is dropped if it names a price or a change those facts do not show.
+- **If that fails, or is switched off, the server words the reply** from the cart, the prepared order and the search results.
+- **A reply stopped by a safety filter is declined**, never sent to another model.
+- **A cart change whose answer was lost is never sent again.** The cart is read instead.
+
+Groq has no second model, so it rewrites with its own.
+
 **Providers.** Sarvam and Groq sit behind one `LlmClient` interface, chosen by `LLM_PROVIDER`. Each refuses the other's key.
 
 **Memory.** Diet, allergens, city, address and budget live on the profile and apply everywhere. Conversation history and
 the dishes last shown carry through a chat. Nothing is inferred about a customer and stored.
+An allergy or stricter diet said in chat is offered for the profile once, and saved only by a yes to that question (`chat-memory.ts`).
 
 ### How Genie decides to ask or act
 
@@ -142,6 +199,9 @@ time is its slowest dish. The estimate is frozen into the order.
 ## Security
 
 - Passwords: scrypt with per-user salt; sign-in is limited to 10 tries per account in 15 minutes.
+- New accounts are limited in every ten minutes: evaluation tokens to 300 per address and 2,000 overall, sign-ups to 30 and 300. An IPv6
+  /64 counts as one address. Forwarding headers are ignored, because anyone can send them. On Render every caller arrives from the
+  proxy's address, so only the overall limits apply there. `/mcp` has no limit.
 - Every query is scoped to the token's user. Someone else's order, confirmation or chat is a 404.
 - The web app escapes everything by construction (`dom.js`) and runs under a strict content security policy: no inline code, no third-party hosts. A friend's group link gives access to that group only.
 - Provider keys stay on the server and are stripped from provider error messages.

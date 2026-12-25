@@ -24,6 +24,7 @@ const app = createApp({
   pricing: env.pricing,
   placeOrderConsent: env.placeOrderConsent,
   publicBaseUrl: env.publicBaseUrl,
+  clientAddress: env.clientAddress,
   weatherFetch: process.env['WEATHER_SUGGESTIONS'] === 'false' ? undefined : fetch,
 })
 

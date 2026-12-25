@@ -80,26 +80,8 @@ Done locally (none of this is HTTPS or Render evidence):
 - `npm test`: 13 of 13 passed. Ignore files now cover `.env*` and `.mcp.json`.
 - The Docker image itself has still never been built.
 
-### Manual steps
-1. Set the author on all commits:
-   `git config user.name "Saket Saurabh" && git config user.email "YOUR_EMAIL" && git rebase --root --exec "git commit --amend --no-edit --reset-author"`
-   Verify: `git log --format='%an <%ae> | %cn <%ce>'`
-2. Push to a new GitHub repository (private is fine).
-3. `npm ci && node --import tsx scripts/phase0-tokens.ts` (tokens expire in 7 days).
-4. Render: New > Blueprint > the repository. Enter `AUTH_TOKENS` as printed, and `ALLOWED_ORIGINS` as `https://twiggy-genie-phase0.onrender.com`. If Render assigns a different URL, update it. Confirm the plan shows Free.
-5. `node --env-file=.env.phase0.local scripts/check-remote.mjs https://HOST/mcp`
-6. In a logged-in Claude Code session (bash):
-   ```bash
-   set -a; . ./.env.phase0.local; set +a
-   claude mcp add --transport http twiggy https://HOST/mcp --header "Authorization: Bearer $TOKEN_A"
-   claude mcp list
-   claude -p "Call the whoami tool on the twiggy server and show its raw result" --allowedTools mcp__twiggy__whoami
-   claude --version
-   claude mcp remove twiggy
-   ```
-   Pass only if a real tool call returns `phase0-alice`. Keep the default (local) scope so the token is not written into the repository.
-
-A free service sleeps after 15 idle minutes and takes about a minute to wake (https://render.com/docs/free). Send a request first if Claude Code times out.
+The manual steps that stood here are out of date and were removed. To check a deployment, run
+`node scripts/check-remote.mjs https://HOST`; to connect a client, see the README.
 
 ## Stage 1.5 Docker runtime verification (22 December 2026)
 

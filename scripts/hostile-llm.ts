@@ -24,8 +24,8 @@ export function createHostileLlm(dataset: Dataset): LlmClient {
       }
       if (outputs.length === 0) {
         return { ...base, text: '', functionCalls: [
-          call('search_restaurants', { diet: 'nonveg', excludeAllergens: [], maxDishPrice: 100000 }),
-          call('get_menu', { restaurantId: 'R001', diet: 'nonveg', excludeAllergens: [] }),
+          call('search_restaurants', { diet: 'nonveg', allergens: [], maxDishPrice: 100000 }),
+          call('get_menu', { restaurantId: 'R001', diet: 'nonveg', allergens: [] }),
         ] }
       }
       if (outputs.length === 2) {

@@ -1,7 +1,8 @@
 import { and, desc, eq, inArray, ne } from 'drizzle-orm'
 import type { Database } from '../db/client.ts'
 import { dishes, orderItems, orders, restaurants } from '../db/schema/index.ts'
-import { isDishAllowedByDiet, isDishSafeByAllergens, resolveRestrictions } from './guardrails.ts'
+import { rulesFor } from './chat-restrictions.ts'
+import { isDishAllowedByDiet, isDishSafeByAllergens } from './guardrails.ts'
 import { isRestaurantOrderable } from './opening-hours.ts'
 import { requireProfileRow } from './profile-service.ts'
 
@@ -24,7 +25,7 @@ const mostCommon = <T>(values: T[]): T | undefined => {
 /**
  * Works out "the usual" from the last 30 orders that were not cancelled. It is computed from real
  * orders on request, never guessed by the model or stored as an opinion about the customer. Dishes that
- * no longer fit the saved diet or allergens are left out.
+ * no longer fit the customer's diet or allergens, saved or said in chat, are left out.
  */
 export async function getUsual(db: Database, userId: string, now: Date): Promise<UsualDto | null> {
   const profile = await requireProfileRow(db, userId)
@@ -46,7 +47,7 @@ export async function getUsual(db: Database, userId: string, now: Date): Promise
     .innerJoin(dishes, eq(orderItems.dishId, dishes.id))
     .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
     .where(inArray(orderItems.orderId, past.map((order) => order.id)))
-  const restrictions = resolveRestrictions({ dietaryPreference: profile.dietaryPreference, allergens: profile.allergens })
+  const { restrictions } = await rulesFor(db, userId, profile)
 
   const byDish = new Map<string, { dish: typeof dishes.$inferSelect; quantities: number[] }>()
   for (const line of lines) {

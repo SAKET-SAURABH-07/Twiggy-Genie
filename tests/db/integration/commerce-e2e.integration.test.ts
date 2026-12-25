@@ -28,7 +28,7 @@ if (!/(?:^|[_-])test(?:$|[_-])/i.test(testDatabaseName)) {
 const SIM_SECRET = 'test-simulator-secret-0123456789'
 // Fixed future 13:00 IST so standard 10:00-23:00 restaurants (including R001) are open
 // and confirmations created with this clock are unexpired against PostgreSQL now().
-const fixedClock = () => new Date('2026-12-23T07:30:00.000Z')
+const fixedClock = ((n: Date) => { const t = Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate() + 1, 7, 30); return () => new Date(t) })(new Date())
 
 let connection: ReturnType<typeof createDatabase>
 let db: Database

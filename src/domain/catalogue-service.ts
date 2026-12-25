@@ -3,7 +3,8 @@ import type { Database } from '../db/client.ts'
 import { dishes, restaurants, type userProfiles } from '../db/schema/index.ts'
 import { estimateTravel, resolveDeliveryOrigin, type DeliveryOrigin, type TravelBasis } from './delivery-eta.ts'
 import { notFound, unprocessable } from './errors.ts'
-import { isDishEligible, normalizeCity, resolveRestrictions, tightenDiet, type Restrictions } from './guardrails.ts'
+import { restrictionNotice, rulesFor, type RestrictionNotice } from './chat-restrictions.ts'
+import { isDishEligible, normalizeCity, tightenDiet, type Restrictions } from './guardrails.ts'
 import { formatPaise, parseMoneyToPaise } from './money.ts'
 import { isRestaurantOrderable, isWithinOpenHours } from './opening-hours.ts'
 import { requireProfileRow } from './profile-service.ts'
@@ -98,12 +99,14 @@ export type MenuDto = {
   items: DishDto[]
   /** Every dish on this restaurant's menu, before any filter. */
   totalDishes: number
-  /** Dishes withheld because of the saved diet or allergens. */
+  /** Dishes withheld because of the diet and allergens that apply: saved, said in chat, or sent with this request. */
   hiddenByPreferences: number
   /** Dishes that fit the customer but were left out by this request's own filters. */
   hiddenByFilters: number
   /** True whenever `items` is not the complete menu, so a partial list is never presented as complete. */
   isPartialMenu: boolean
+  /** Present only when something the customer said cannot be checked. */
+  restrictionNotice?: RestrictionNotice
 }
 
 type ProfileRow = typeof userProfiles.$inferSelect
@@ -264,8 +267,10 @@ async function loadCatalogueContext(db: Database, userId: string, query: Catalog
   const profile = await requireProfileRow(db, userId)
   const saved = { dietaryPreference: profile.dietaryPreference, allergens: profile.allergens }
   const diet = query.diet ?? (query.vegOnly === true ? tightenDiet(profile.dietaryPreference, 'veg') : undefined)
+  const { restrictions, chat } = await rulesFor(db, userId, saved, { diet, allergens: query.allergens })
   return {
-    restrictions: resolveRestrictions(saved, { diet, allergens: query.allergens }),
+    restrictions,
+    notice: restrictionNotice(chat),
     origin: deliveryOriginFor(profile),
   }
 }
@@ -279,6 +284,7 @@ export type RestaurantSearchResult = {
    * filter hid them, so "it is closed" is never confused with "it does not exist".
    */
   closedMatches?: Array<{ id: string; name: string; openHours: string; reason: 'temporarily_closed' | 'outside_opening_hours' }>
+  restrictionNotice?: RestrictionNotice
 }
 
 /**
@@ -291,8 +297,8 @@ export async function searchRestaurants(
   query: CatalogueQuery,
   now: Date,
 ): Promise<RestaurantSearchResult> {
-  const { restrictions, origin } = await loadCatalogueContext(db, userId, query)
-  const none: RestaurantSearchResult = { restaurants: [], total: 0, hasMore: false }
+  const { restrictions, notice, origin } = await loadCatalogueContext(db, userId, query)
+  const none: RestaurantSearchResult = { restaurants: [], total: 0, hasMore: false, ...notice }
 
   const conditions: SQL[] = []
   if (query.city) {
@@ -369,6 +375,7 @@ export async function searchRestaurants(
     restaurants: page,
     total: found.length,
     hasMore: offset + page.length < found.length,
+    ...notice,
     ...(await findClosedMatches(db, query, now)),
   }
 }
@@ -432,7 +439,7 @@ export async function getMenu(
   query: CatalogueQuery,
   now: Date,
 ): Promise<MenuDto> {
-  const { restrictions, origin } = await loadCatalogueContext(db, userId, query)
+  const { restrictions, notice, origin } = await loadCatalogueContext(db, userId, query)
   const restaurantRows = await db.select().from(restaurants).where(eq(restaurants.id, restaurantId)).limit(1)
   const restaurantRow = restaurantRows[0]
   if (!restaurantRow) throw notFound('RESTAURANT_NOT_FOUND', 'Restaurant not found.')
@@ -469,6 +476,7 @@ export async function getMenu(
     hiddenByPreferences: allRows.length - permitted.length,
     hiddenByFilters: permitted.length - items.length,
     isPartialMenu: items.length < allRows.length,
+    ...notice,
   }
 }
 

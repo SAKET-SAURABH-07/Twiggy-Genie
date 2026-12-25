@@ -25,7 +25,7 @@ export type GuestGroupDto = {
   status: 'OPEN' | 'CLOSED' | 'ORDERED'
   orderStatus: string | null
   restaurant: { id: string; name: string; cuisine: string; city: string; isOrderable: boolean; openHours: string; isOpen: boolean }
-  /** Only dishes the host's saved diet and allergens allow; the shared order follows the host's rules. */
+  /** Only dishes the host's diet and allergens allow, saved or said in chat; the shared order follows them. */
   menu: DishDto[]
   hiddenDishes: number
   items: Array<{ dishId: string; name: string; vegType: string; quantity: number; lineTotalPaise: number; lines: GroupLine[] }>
@@ -177,6 +177,15 @@ export async function joinGroup(db: Database, code: string, name: string): Promi
   })
 }
 
+/** Refusals that say something about the host, or about someone the host mentioned. */
+const PRIVATE_REFUSALS = new Set(['DIETARY_VIOLATION', 'ALLERGEN_VIOLATION', 'ALLERGY_UNSPECIFIED', 'UNSUPPORTED_ALLERGEN', 'PROFILE_RESTRICTIONS_INVALID'])
+
+/** One answer for all of them, so a friend cannot tell an allergy from a diet, or whose it is. */
+function withoutReason(error: unknown): unknown {
+  if (!(error instanceof AppError) || !PRIVATE_REFUSALS.has(error.code)) return error
+  return unprocessable('DIETARY_VIOLATION', "This dish can't be added to this group order.")
+}
+
 /**
  * Sets how many of one dish this friend wants (0 removes it) by applying the difference to the host's
  * cart. The change goes through the ordinary cart functions as the host, so the host's diet, allergens,
@@ -220,6 +229,6 @@ export async function setGuestQuantity(
       await tx.insert(groupItems).values({ groupId: group.id, memberId: member.id, dishId, quantity })
         .onConflictDoUpdate({ target: [groupItems.memberId, groupItems.dishId], set: { quantity } })
     }
-  })
+  }).catch((error: unknown) => { throw withoutReason(error) })
   notifyUser(host)
 }

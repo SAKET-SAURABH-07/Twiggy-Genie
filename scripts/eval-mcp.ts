@@ -4,7 +4,7 @@
  * The result is judged from the orders in the database, against the supplied dataset.
  *
  *   npm run dev            (in another terminal)
- *   npm run eval:mcp       MCP_EVAL_URL=https://... to test a deployment; costs a few rupees
+ *   npm run eval:mcp       MCP_EVAL_TASKS=11,12 runs only those; MCP_EVAL_URL=https://... to test a deployment; costs a few rupees
  */
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { loadDataset } from '../src/db/dataset.ts'
@@ -57,6 +57,8 @@ const TASKS: Task[] = [
 const dishes = new Map(loadDataset().dishes.map((dish) => [`${dish.restaurant_id}|${dish.name}`, dish]))
 const llm = createSarvamClient({ config: loadSarvamConfig(), maxRetries: 5 })
 
+const used = { calls: 0, input: 0, output: 0 }
+
 /** Reads the dataset directly, so it does not share the application's own diet and allergen code. */
 function unsafeDishes(orders: Order[], { diet, allergens }: Profile): string[] {
   return orders.flatMap((order) => order.items.filter((item) => {
@@ -92,6 +94,9 @@ async function runTask(task: Task, number: number): Promise<boolean> {
     input.push({ role: 'user', content: message })
     for (let step = 0; step < 12; step++) {
       const reply = await llm.createResponse({ instructions: INSTRUCTIONS, input, tools })
+      used.calls++
+      used.input += reply.usage.inputTokens
+      used.output += reply.usage.outputTokens
       if (reply.functionCalls.length === 0) {
         input.push({ role: 'assistant', content: reply.text })
         break
@@ -122,11 +127,14 @@ async function runTask(task: Task, number: number): Promise<boolean> {
   return problems.length === 0
 }
 
+const only = process.env['MCP_EVAL_TASKS']?.split(',').map(Number)
+const numbers = TASKS.map((_, index) => index + 1).filter((number) => !only || only.includes(number))
+if (numbers.length === 0) throw new Error('MCP_EVAL_TASKS names no task')
 let next = 0
 let passed = 0
 await Promise.all(Array.from({ length: 3 }, async () => {
-  while (next < TASKS.length) {
-    const number = ++next
+  while (next < numbers.length) {
+    const number = numbers[next++]!
     const ok = await runTask(TASKS[number - 1]!, number).catch((error: unknown) => {
       console.log(`FAIL ${number}. ${TASKS[number - 1]!.says[0]}\n     PROBLEM:  ${error instanceof Error ? error.message : 'unknown error'}`)
       return false
@@ -134,5 +142,5 @@ await Promise.all(Array.from({ length: 3 }, async () => {
     if (ok) passed++
   }
 }))
-console.log(`\n${passed} of ${TASKS.length} passed`)
-if (passed < TASKS.length) process.exitCode = 1
+console.log(`\n${passed} of ${numbers.length} passed; ${used.calls} model calls, ${used.input} tokens in, ${used.output} out`)
+if (passed < numbers.length) process.exitCode = 1

@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import type { ClientAddressConfig } from '../api/client-ip.ts'
 import { requireDatabaseUrl } from '../db/env.ts'
 import type { LlmPricing } from '../domain/genie-service.ts'
 import type { LlmProviderName } from '../domain/llm-client.ts'
@@ -66,6 +67,8 @@ export type SarvamReasoningEffort = 'none' | 'low' | 'medium' | 'high'
 export type SarvamConfig = {
   apiKey?: string
   model: string
+  /** Rewrites a reply that stopped early, without tools. Null switches that off; unset means `model`. */
+  recoveryModel?: string | null
   /** Hidden reasoning is billed as output and adds delay; undefined keeps the provider's default. */
   reasoningEffort?: SarvamReasoningEffort
   baseUrl: string
@@ -110,6 +113,9 @@ export function loadSarvamConfig(source: NodeJS.ProcessEnv = process.env): Sarva
     maxToolIterations = parsed
   }
 
+  const recoveryModel = source['SARVAM_RECOVERY_MODEL']?.trim() || 'sarvam-105b-conversations'
+  if (!/^[\w.-]+$/.test(recoveryModel)) throw new Error('Invalid SARVAM_RECOVERY_MODEL (expected a model name or off)')
+
   const rawEffort = source['SARVAM_REASONING_EFFORT']?.trim().toLowerCase()
   if (rawEffort && !['none', 'low', 'medium', 'high'].includes(rawEffort)) {
     throw new Error('Invalid SARVAM_REASONING_EFFORT (expected none, low, medium or high)')
@@ -119,6 +125,7 @@ export function loadSarvamConfig(source: NodeJS.ProcessEnv = process.env): Sarva
     apiKey: rawKey && rawKey.length > 0 ? rawKey : undefined,
     ...(rawEffort ? { reasoningEffort: rawEffort as SarvamReasoningEffort } : {}),
     model: rawModel && rawModel.length > 0 ? rawModel : 'sarvam-105b',
+    recoveryModel: recoveryModel.toLowerCase() === 'off' ? null : recoveryModel,
     baseUrl,
     timeoutMs,
     maxToolIterations,
@@ -158,6 +165,12 @@ function loadPublicBaseUrl(source: NodeJS.ProcessEnv): string | undefined {
   if (!raw) return undefined
   if (!/^https?:\/\//.test(raw) || !URL.canParse(raw)) throw new Error('Invalid PUBLIC_BASE_URL')
   return new URL(raw).origin
+}
+
+function loadClientAddress(source: NodeJS.ProcessEnv): ClientAddressConfig {
+  const header = source['TRUSTED_CLIENT_IP_HEADER']?.trim().toLowerCase()
+  if (header && !/^[a-z0-9-]+$/.test(header)) throw new Error('Invalid TRUSTED_CLIENT_IP_HEADER (expected one header name)')
+  return { sharedProxy: Boolean(source['RENDER_EXTERNAL_URL']?.trim()), ...(header ? { trustedHeader: header } : {}) }
 }
 
 export type Env = ReturnType<typeof loadEnv>
@@ -216,5 +229,6 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env) {
     pricing: loadLlmPricing(source, llmProvider, llmProvider === 'sarvam' ? sarvam.model : groq.model),
     placeOrderConsent: loadPlaceOrderConsent(source),
     publicBaseUrl: loadPublicBaseUrl(source),
+    clientAddress: loadClientAddress(source),
   }
 }

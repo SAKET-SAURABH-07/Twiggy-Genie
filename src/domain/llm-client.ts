@@ -17,6 +17,8 @@ export type LlmFunctionCall = {
   name: string
   argumentsRaw: string
   argumentsParsed: Record<string, unknown>
+  /** Set when the arguments were cut off or malformed. Such a call must never run. */
+  unreadable?: true
 }
 
 export type LlmUsage = {
@@ -28,6 +30,10 @@ export type LlmUsage = {
 
 export type LlmResult = {
   id: string
+  /**
+   * How the reply ended, in the provider's own word. Every client uses `interrupted` for a reply that stopped
+   * without an ending, and `content_filter` for one stopped by a safety filter.
+   */
   status: string
   model: string
   text: string
@@ -42,12 +48,18 @@ export type LlmRequest = {
   maxOutputTokens?: number
   temperature?: number
   onTextDelta?: (delta: string) => void | Promise<void>
+  /** `recovery` rewrites a reply that stopped early. It never has tools. */
+  purpose?: 'recovery'
 }
 
 export type LlmClient = {
   readonly provider: LlmProviderName
   isConfigured(): boolean
   getModel(): string
+  /** The model that rewrites a reply that stopped early. Null switches that off; unset means the main model. */
+  readonly recoveryModel?: string | null
+  /** Output tokens to allow one agent step, when this provider needs its own figure. */
+  readonly maxReplyTokens?: number
   createResponse(params: LlmRequest): Promise<LlmResult>
 }
 
@@ -55,7 +67,8 @@ export function emptyLlmUsage(): LlmUsage {
   return { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 }
 }
 
-export function parseToolArguments(raw: unknown): { argumentsRaw: string; argumentsParsed: Record<string, unknown> } {
+/** Arguments must be a JSON object. No arguments at all is fine: some tools take none. */
+export function parseToolArguments(raw: unknown): Pick<LlmFunctionCall, 'argumentsRaw' | 'argumentsParsed' | 'unreadable'> {
   if (typeof raw === 'string') {
     const trimmed = raw.trim()
     if (!trimmed) return { argumentsRaw: '{}', argumentsParsed: {} }
@@ -64,15 +77,15 @@ export function parseToolArguments(raw: unknown): { argumentsRaw: string; argume
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return { argumentsRaw: trimmed, argumentsParsed: parsed as Record<string, unknown> }
       }
-      return { argumentsRaw: '{}', argumentsParsed: {} }
     } catch {
-      return { argumentsRaw: trimmed, argumentsParsed: {} }
+      // Unreadable, below.
     }
+    return { argumentsRaw: trimmed, argumentsParsed: {}, unreadable: true }
   }
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     return { argumentsRaw: JSON.stringify(raw), argumentsParsed: raw as Record<string, unknown> }
   }
-  return { argumentsRaw: '{}', argumentsParsed: {} }
+  return { argumentsRaw: '{}', argumentsParsed: {}, ...(raw === undefined || raw === null ? {} : { unreadable: true as const }) }
 }
 
 export function extractRetryAfterMs(header: string | null): number | null {

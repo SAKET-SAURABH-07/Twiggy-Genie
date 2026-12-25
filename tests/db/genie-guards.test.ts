@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { CITY_CENTRES, estimateTravel, haversineKm, resolveDeliveryOrigin } from '../../src/domain/delivery-eta.ts'
 import {
+  correctDeliveryClaim,
   customerAskedToCancel,
   falseOrderClaimNotice,
   previewAdvisoryNotice,
@@ -190,4 +191,77 @@ test('the reply language follows the customer, not the cuisine', () => {
   ] as const) {
     assert.equal(replyLanguage(message), language, message)
   }
+})
+
+describe('menu prices are never said to include delivery', () => {
+  const DISHES = [
+    { name: 'Paneer Tikka Salad (Regular)', pricePaise: 32200 },
+    { name: 'Paneer Biryani (Special)', pricePaise: 34300 },
+    { name: 'Masala Dosa (Large)', pricePaise: 27200 },
+  ]
+  const NOTE = 'Menu prices are before the ₹30 delivery fee.'
+  const LIST = '1. **Paneer Tikka Salad (Regular)** at Tadka House 106 — ₹322, mild. Contains dairy.\n2. **Paneer Biryani (Special)** at Tiffin Express 76 — ₹343. Contains dairy & tree nuts.'
+  const fixed = (reply: string, language: 'English' | 'Hinglish' | 'Hindi' = 'English') => correctDeliveryClaim(reply, DISHES, language)
+
+  test('the real sentence, and others that say the same', () => {
+    for (const claim of [
+      'All include the ₹30 delivery fee.', 'Prices include delivery.', 'All prices include the ₹30 delivery fee.', 'Delivery is already included.', 'The delivery fee is included.', 'Delivery included.',
+      'These include delivery.', 'Both include the ₹30 delivery charge.', 'Each one includes delivery.', 'These are inclusive of delivery.', 'All amounts are inclusive of the delivery fee.', 'The ₹30 delivery fee is already included in these prices.',
+      'Delivery charges are included in the price.', 'Prices already include the ₹30 delivery.', 'The amounts shown include delivery charges.', 'Costs shown are with delivery included.', 'All include a ₹30 delivery fee.', '**All include the ₹30 delivery fee.**', 'Note: all include the ₹30 delivery fee.',
+      "They're all mild and include the ₹30 delivery fee.", 'All are not very spicy, and all include delivery.',
+      'Delivery fee of ₹30 is included.', 'The ₹30 delivery fee has been included.', 'All include ₹30 for delivery.', 'All include taxes and the delivery fee.', 'The price includes the delivery fee and taxes.', 'All come with free delivery.', 'Delivery is free.',
+    ]) {
+      const reply = fixed(`${LIST}\n\n${claim} Which one would you like?`)
+      assert.ok(reply.startsWith(LIST), claim)
+      assert.ok(reply.includes(NOTE), `${claim} -> ${reply.slice(LIST.length)}`)
+      assert.ok(reply.endsWith('Which one would you like?') || claim.startsWith('**'), claim)
+      assert.doesNotMatch(reply.replace(NOTE, ''), /deliver/i, claim)
+    }
+  })
+  test('in Hinglish and Hindi', () => {
+    for (const claim of ['Sab mein delivery fee shaamil hai.', 'Delivery included hai.', 'Yeh sab delivery samet hain.', 'Price mein ₹30 delivery shamil hai.', 'Sab prices delivery ke saath hain.']) {
+      assert.equal(fixed(`${LIST}\n\n${claim} Kaunsa chahiye?`, 'Hinglish'), `${LIST}\n\nMenu price mein ₹30 delivery fee shaamil nahi hai. Kaunsa chahiye?`, claim)
+    }
+    for (const claim of ['इनमें डिलीवरी शुल्क शामिल है।', 'सभी कीमतें डिलीवरी सहित हैं।']) {
+      assert.equal(fixed(`${LIST}\n\n${claim} कौन सा चाहिए?`, 'Hindi'), `${LIST}\n\nमेन्यू कीमत में ₹30 डिलीवरी शुल्क शामिल नहीं है। कौन सा चाहिए?`, claim)
+    }
+  })
+  test('beside a price only the claim goes; the dish, its price and its allergens stay', () => {
+    for (const [reply, expected] of [
+      ['Try Masala Dosa (Large) for ₹272 including delivery. Want it?', `Try Masala Dosa (Large) for ₹272. ${NOTE} Want it?`],
+      ['Try Masala Dosa (Large), ₹272 (incl. delivery). Want it?', `Try Masala Dosa (Large), ₹272. ${NOTE} Want it?`],
+      ['Masala Dosa (Large) is ₹272 with delivery, mild. Want it?', `Masala Dosa (Large) is ₹272, mild. ${NOTE} Want it?`],
+      ['Masala Dosa (Large) is ₹272, delivery included, and contains dairy.', `Masala Dosa (Large) is ₹272, and contains dairy. ${NOTE}`],
+      ['- Masala Dosa (Large) — ₹272 incl. delivery\n- Paneer Biryani (Special) — ₹343 incl. delivery\n\nWhich one?', `- Masala Dosa (Large) — ₹272\n- Paneer Biryani (Special) — ₹343\n\n${NOTE}\n\nWhich one?`],
+      [`Here are two options (prices include delivery):\n\n${LIST}`, `Here are two options:\n\n${LIST}\n\n${NOTE}`],
+      [`${LIST}\n\nAll include the ₹30 delivery fee and contain dairy.`, `${LIST}\n\nAll contain dairy. ${NOTE}`],
+      ['Masala Dosa (Large) is ₹272. ₹30 delivery is included, and it contains dairy.', `Masala Dosa (Large) is ₹272. It contains dairy. ${NOTE}`],
+      [`${LIST}\n\nAll include the ₹30 delivery fee, but none can be checked for sesame.`, `${LIST}\n\nNone can be checked for sesame. ${NOTE}`],
+      [`${LIST}\n\nAll contain dairy and include the ₹30 delivery fee.`, `${LIST}\n\nAll contain dairy. ${NOTE}`],
+    ] as const) assert.equal(fixed(reply), expected)
+  })
+  test('a dish named without its brackets, or without its size, is still recognised', () => {
+    for (const name of ['Masala Dosa Large', 'Masala Dosa', '**Masala Dosa** (Large)']) assert.equal(fixed(`${name} is ₹272. All include delivery.`), `${name} is ₹272. ${NOTE}`, name)
+  })
+  test('an amount that really includes delivery may say so', () => {
+    for (const reply of [
+      'Masala Dosa (Large) comes to ₹302 including delivery. Shall I add it?', 'Masala Dosa (Large) is ₹272, or ₹302 with delivery.', '- Masala Dosa (Large) — ₹302\n- Paneer Biryani (Special) — ₹373\n\nAll include the ₹30 delivery fee.',
+      '- Masala Dosa (Large) — ₹302 total (₹272 + ₹30 delivery)\n\nAll totals include the ₹30 delivery fee.', 'Masala Dosa (Large) is ₹272. Your total is ₹302. Delivery is already included.', 'Your cart has Masala Dosa (Large), ₹272. The total is ₹302, and that includes the ₹30 delivery fee.',
+      '- Masala Dosa (Large) ₹272\n- Paneer Biryani (Special) ₹343\n\nTotal: ₹645. This includes the ₹30 delivery fee. Shall I place this order?', '2 × Masala Dosa (Large) at ₹272 come to ₹574 including the ₹30 delivery fee.',
+      'Masala Dosa (Large) is ₹272. All are vegetarian and include the ₹30 delivery fee, so the final bill would be around ₹302.',
+    ]) assert.equal(fixed(reply), reply)
+  })
+  test('sentences that say delivery is separate, or speak of the limit, are left alone', () => {
+    for (const claim of [
+      'Prices do not include the ₹30 delivery fee.', "These don't include delivery.", 'Delivery is not included.', 'All are before the ₹30 delivery fee.', 'The ₹30 delivery fee is extra.', 'Delivery abhi included nahi hai.', 'Delivery fee shaamil nahi hai.', 'डिलीवरी शामिल नहीं है।',
+      'All of these stay within your budget with delivery.', 'These are all under ₹400 including the ₹30 delivery fee.', 'Delivery takes about 30 minutes.', 'Shall I include delivery to your office?', 'It is a combo and includes a drink.', 'The combo includes chutney, and delivery takes 20 minutes.',
+      'With the ₹30 delivery fee, all of these exceed your ₹200 limit.', 'With the ₹30 delivery fee, it fits your limit.', 'Including delivery, that is ₹30 more.', 'I can help with delivery times too.', 'All come with delivery in 20 minutes.', 'You will be charged extra with the delivery fee.', 'The restaurant covers delivery to your area.',
+      'No delivery fee is included.', 'Neither includes delivery.', 'None of these include delivery.', 'There is no free delivery.', 'Delivery is not free.',
+    ]) assert.equal(fixed(`${LIST}\n\n${claim}`), `${LIST}\n\n${claim}`, claim)
+    assert.equal(fixed(`Here are two options under ₹400 including the ₹30 delivery fee:\n\n${LIST}`), `Here are two options under ₹400 including the ₹30 delivery fee:\n\n${LIST}`)
+  })
+  test('with no menu price shown there is nothing to correct', () => {
+    for (const reply of ['All include the ₹30 delivery fee.', 'Your order includes delivery.', 'Masala Dosa (Large) is mild. Delivery is included in your ₹302 total.']) assert.equal(fixed(reply), reply)
+    assert.equal(correctDeliveryClaim('Delivery is included.', [], 'English'), 'Delivery is included.')
+  })
 })

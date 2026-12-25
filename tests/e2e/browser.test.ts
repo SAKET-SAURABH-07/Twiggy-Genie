@@ -136,6 +136,39 @@ for (const [device, width, height] of [['desktop', 1360, 860], ['phone', 390, 84
   })
 }
 
+for (const leaves of [false, true]) {
+  test(`a delivery note survives a slow cart reply ${leaves ? 'that arrives after the customer left the box' : 'that arrives while it is being typed'}`, async () => {
+    const token = await newUser()
+    await fillCart(token, 1)
+    const page = await openPage(token)
+    let answer = () => {}
+    const held = new Promise<void>((resolve) => { answer = resolve })
+    await page.route('**/api/cart', async (route) => {
+      if (route.request().method() === 'GET') await held
+      await route.continue()
+    })
+    await page.evaluate(() => { location.hash = '#/cart' })
+    const note = page.getByLabel('Note for delivery (optional)')
+    await note.click()
+    await page.keyboard.type(leaves ? 'Leave with the guard' : 'Leave with ')
+    if (leaves) await page.getByRole('heading', { name: 'Your cart' }).click()
+    assert.equal(await note.evaluate((box) => box === document.activeElement), !leaves)
+    // Changed elsewhere, so the late reply must still reach the page.
+    const [item] = (await api('/api/cart', token)).items
+    await api(`/api/cart/items/${item.dishId}`, token, 'PATCH', { quantity: 2 })
+    answer()
+    await page.locator('.stepper', { hasText: '2' }).first().waitFor()
+    if (!leaves) await page.keyboard.type('the guard')
+    assert.equal(await note.inputValue(), 'Leave with the guard')
+    await page.getByRole('button', { name: 'Review order' }).click()
+    await page.getByText('Leave with the guard').waitFor()
+    await page.getByRole('button', { name: /^Confirm order/ }).click()
+    await page.locator('.timeline').waitFor()
+    assert.equal((await api('/api/orders', token)).orders[0].deliveryInstructions, 'Leave with the guard')
+    await page.context().close()
+  })
+}
+
 test('large order: the extra acknowledgement is required, and a double click orders once', async () => {
   const token = await newUser()
   await fillCart(token, 12)
@@ -248,6 +281,35 @@ const orderByChat = ({ outputs }: ScriptContext) =>
   : outputs.length === 1 ? { tools: [{ name: 'add_to_cart', args: { dishId: outputs[0].restaurants[0].matchingDishes[0].id } }] }
   : outputs.length === 2 ? { tools: [{ name: 'preview_order' }] }
   : { text: 'Shall I place it?' }
+
+test('Genie: an allergy it cannot check gets its own question, and one it can is saved only when asked', async () => {
+  const token = await newUser()
+  const page = await openPage(token)
+  await page.goto(`${base}#/genie`)
+  const say = async (text: string) => { await page.getByLabel('Message Genie').fill(text); await page.getByRole('button', { name: 'Send' }).click() }
+  script = ({ outputs }) => outputs.length === 0 ? { tools: [{ name: 'search_restaurants', args: { openNow: true, limit: 1 } }] }
+    : outputs.length === 1 ? { tools: [{ name: 'add_to_cart', args: { dishId: outputs[0].restaurants[0].matchingDishes[0].id, quantity: 1 } }] }
+    : outputs.length === 2 ? { tools: [{ name: 'preview_order' }] } : { text: 'Ready. Shall I place this order?' }
+  await say("I'm allergic to sesame, order me something good")
+  await page.getByRole('button', { name: 'Yes, place it' }).waitFor()
+  assert.equal(await page.getByRole('link', { name: 'Review first' }).count(), 0, 'the review page cannot place this order')
+  await page.getByRole('button', { name: 'Yes, place it' }).click()
+  await page.getByText('Do you want to place this order anyway?').first().waitFor()
+  assert.equal((await api('/api/orders', token)).orders.length, 0)
+  assert.equal(await page.getByRole('link', { name: 'Review first' }).count(), 0)
+  await page.getByRole('button', { name: /^Yes, I.m sure$/ }).click()
+  await page.locator('.track-card').waitFor()
+  assert.equal((await api('/api/orders', token)).orders.length, 1)
+
+  await say("I'm allergic to peanuts")
+  await page.getByText('Do you want me to save this allergy to your profile too?').first().waitFor()
+  assert.equal(await page.locator('.trace').filter({ hasText: 'profile_question' }).count(), 0, 'not shown as a tool call')
+  await say('yes')
+  await page.getByText('Your profile now says to avoid peanut').first().waitFor()
+  await page.goto(`${base}#/account`)
+  assert.equal(await page.getByLabel('Peanut').isChecked(), true)
+  await page.context().close()
+})
 
 test('spoken order: heard, answered aloud, placed with one tap on yes, and tracked live in the chat', async () => {
   const token = await newUser()

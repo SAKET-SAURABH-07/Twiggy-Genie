@@ -24,6 +24,13 @@ services:
         sync: false
       - key: SARVAM_REASONING_EFFORT
         value: low
+      # Rupees per million tokens, only for the cost shown in reports. Check them against your Sarvam invoice.
+      - key: LLM_PRICE_INPUT_PER_M
+        value: "10"
+      - key: LLM_PRICE_OUTPUT_PER_M
+        value: "25"
+      - key: LLM_PRICE_CURRENCY
+        value: INR
       # preview_order then place_order completes an order over MCP, as the brief's contract describes.
       - key: MCP_PLACE_ORDER_CONSENT
         value: client

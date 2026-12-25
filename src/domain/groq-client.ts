@@ -1,5 +1,6 @@
 import type { GroqConfig } from '../server/env.ts'
 import { AppError } from './errors.ts'
+import { parseToolArguments } from './llm-client.ts'
 import type { LlmClient, LlmInputItem, LlmRequest, LlmResult, LlmToolDefinition, LlmUsage, LlmFunctionCall } from './llm-client.ts'
 
 export type ResponsesToolDefinition = LlmToolDefinition
@@ -32,26 +33,6 @@ function parseUsage(raw: unknown): ResponsesUsage {
       ? ((details as Record<string, unknown>)['reasoning_tokens'] as number)
       : 0
   return { inputTokens, outputTokens, reasoningTokens, totalTokens }
-}
-
-function parseArgsObject(raw: unknown): { argumentsRaw: string; argumentsParsed: Record<string, unknown> } {
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim()
-    if (!trimmed) return { argumentsRaw: '{}', argumentsParsed: {} }
-    try {
-      const parsed = JSON.parse(trimmed)
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return { argumentsRaw: trimmed, argumentsParsed: parsed as Record<string, unknown> }
-      }
-      return { argumentsRaw: '{}', argumentsParsed: {} }
-    } catch {
-      return { argumentsRaw: trimmed, argumentsParsed: {} }
-    }
-  }
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    return { argumentsRaw: JSON.stringify(raw), argumentsParsed: raw as Record<string, unknown> }
-  }
-  return { argumentsRaw: '{}', argumentsParsed: {} }
 }
 
 function extractRetryAfterMs(header: string | null): number | null {
@@ -118,7 +99,7 @@ export function createGroqClient(options: GroqClientOptions): LlmClient & { crea
         const name = typeof rec['name'] === 'string' ? rec['name'] : ''
         const callId = typeof rec['call_id'] === 'string' ? rec['call_id'] : ''
         if (name && callId) {
-          const parsed = parseArgsObject(rec['arguments'])
+          const parsed = parseToolArguments(rec['arguments'])
           functionCalls.push({ callId, name, ...parsed })
         }
       } else if (type === 'message') {
@@ -139,7 +120,9 @@ export function createGroqClient(options: GroqClientOptions): LlmClient & { crea
 
     return {
       id: typeof obj['id'] === 'string' ? obj['id'] : '',
-      status: typeof obj['status'] === 'string' ? obj['status'] : 'completed',
+      status: (obj['incomplete_details'] as { reason?: unknown } | null | undefined)?.reason === 'content_filter'
+        ? 'content_filter'
+        : typeof obj['status'] === 'string' ? obj['status'] : 'completed',
       model: typeof obj['model'] === 'string' ? obj['model'] : config.model,
       text: textParts.join(''),
       functionCalls,
@@ -149,6 +132,8 @@ export function createGroqClient(options: GroqClientOptions): LlmClient & { crea
 
   return {
     provider: 'groq',
+    // Hosted limits per minute count what is asked for, not only what is used.
+    maxReplyTokens: 1024,
 
     isConfigured(): boolean {
       return typeof config.apiKey === 'string' && config.apiKey.length > 0 && !(config.apiKey.startsWith('sk_') && !config.apiKey.startsWith('gsk_'))
@@ -303,10 +288,10 @@ export function createGroqClient(options: GroqClientOptions): LlmClient & { crea
                 const name = typeof item['name'] === 'string' ? item['name'] : ''
                 const callId = typeof item['call_id'] === 'string' ? item['call_id'] : ''
                 if (name && callId) {
-                  streamedCalls.push({ callId, name, ...parseArgsObject(item['arguments']) })
+                  streamedCalls.push({ callId, name, ...parseToolArguments(item['arguments']) })
                 }
               }
-            } else if (type === 'response.completed' && evt['response']) {
+            } else if ((type === 'response.completed' || type === 'response.incomplete') && evt['response']) {
               finalResponse = evt['response']
             } else if (type === 'response.failed' || type === 'error') {
               throw new AppError(502, 'LLM_STREAM_ERROR', 'Groq streaming response failed.')
@@ -315,7 +300,8 @@ export function createGroqClient(options: GroqClientOptions): LlmClient & { crea
 
           try {
             while (true) {
-              const { done, value } = await reader.read()
+              // A lost connection ends the reply here; what arrived is returned as interrupted.
+              const { done, value } = await reader.read().catch(() => ({ done: true as const, value: undefined }))
               if (done) break
               buffer += decoder.decode(value, { stream: true })
               const lines = buffer.split(/\r?\n/)
@@ -346,7 +332,7 @@ export function createGroqClient(options: GroqClientOptions): LlmClient & { crea
           }
           return {
             id: '',
-            status: 'completed',
+            status: 'interrupted',
             model: config.model,
             text: streamedText,
             functionCalls: streamedCalls,
@@ -354,7 +340,8 @@ export function createGroqClient(options: GroqClientOptions): LlmClient & { crea
           }
         }
 
-        const rawText = await response.text()
+        const rawText = await response.text().catch(() => null)
+        if (rawText === null) return { id: '', status: 'interrupted', model: config.model, text: '', functionCalls: [], usage: emptyUsage() }
         let parsedJson: unknown
         try {
           parsedJson = JSON.parse(rawText)

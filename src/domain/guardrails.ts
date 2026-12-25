@@ -75,28 +75,73 @@ export function isSupportedDiet(value: unknown): value is DietaryPreference {
   return typeof value === 'string' && (SUPPORTED_DIETS as readonly string[]).includes(value)
 }
 
+/** Exact dataset names only. Dish labels are checked with this, so a label such as "milk" counts as unverified. */
 export function isSupportedAllergen(value: unknown): value is SupportedAllergen {
   return typeof value === 'string' && (SUPPORTED_ALLERGENS as readonly string[]).includes(value)
 }
 
 /**
- * Normalizes and validates an allergen list against the supported vocabulary.
- * Unsupported or malformed values are rejected rather than treated as safe.
+ * Everyday words for what the dataset labels. The only such table: lists use it here, and anything that
+ * reads allergies from chat must look words up through `allergensFor` too.
+ *
+ * A word may restrict more than it says, never less:
+ * - The dataset has one label for all shellfish, so "prawns" also avoids crab.
+ * - It cannot tell lactose intolerance from a milk-protein allergy, so "lactose" avoids all dairy.
+ * Left out on purpose, and therefore refused:
+ * - "fish" and "seafood": fish dishes carry no label, so `shellfish` alone would let them through.
+ * - "bread": gluten-free bread exists, and a bread allergy may be to something else, such as yeast.
+ */
+const ALLERGEN_WORDS: Array<[words: string[], allergens: readonly SupportedAllergen[]]> = [
+  [['peanut', 'peanuts', 'groundnut', 'groundnuts', 'moongfali', 'मूंगफली', 'मूँगफली'], ['peanut']],
+  [['nut', 'nuts'], ['peanut', 'tree_nut']],
+  [['tree nut', 'tree nuts', 'cashew', 'cashews', 'almond', 'almonds', 'walnut', 'walnuts', 'pistachio', 'pistachios', 'kaju', 'badam', 'काजू', 'बादाम'], ['tree_nut']],
+  [['dairy', 'milk', 'lactose', 'doodh', 'cheese', 'paneer', 'butter', 'ghee', 'curd', 'dahi', 'दूध', 'दही'], ['dairy']],
+  [['egg', 'eggs', 'anda', 'अंडा', 'अंडे'], ['egg']],
+  [['soy', 'soya', 'soybean', 'soybeans', 'tofu'], ['soy']],
+  [['gluten', 'wheat', 'maida', 'atta', 'मैदा', 'आटा'], ['gluten']],
+  [['shellfish', 'prawn', 'prawns', 'shrimp', 'shrimps', 'crab', 'crabs', 'lobster', 'lobsters', 'jhinga', 'झींगा'], ['shellfish']],
+]
+const allergenKey = (term: string) => term.normalize('NFKC').toLowerCase().replace(/[\s_\p{Pd}]+/gu, ' ').trim()
+const ALLERGENS_BY_WORD = new Map(ALLERGEN_WORDS.flatMap(([words, allergens]) => words.map((word) => [allergenKey(word), allergens] as const)))
+
+/**
+ * What one word or name means in the dataset's terms, or null when dishes cannot be checked for it.
+ * The whole term must match: this never looks for words inside a sentence, so it cannot misread "no peanuts".
+ */
+export function allergensFor(term: string): readonly SupportedAllergen[] | null {
+  return ALLERGENS_BY_WORD.get(allergenKey(term)) ?? null
+}
+
+/** The caller's own words, made safe to repeat in a message. */
+const quotable = (term: string) => term.replace(/\p{C}+/gu, ' ').trim().slice(0, 40)
+
+/**
+ * Turns an allergen list into the dataset's names. One unsupported or malformed entry refuses the whole
+ * list, so nothing is ever half-applied or treated as safe. The refusal names the caller's own entries,
+ * but never those of a saved profile: a group friend's request can reach that check.
  */
 export function normalizeSupportedAllergens(input: unknown, field = 'allergens'): string[] {
   if (!Array.isArray(input)) {
     throw unprocessable('INVALID_ALLERGENS', `${field} must be an array of supported allergen names.`)
   }
   const normalized: string[] = []
+  const unsupported: string[] = []
   for (const value of input) {
     if (typeof value !== 'string') {
       throw unprocessable('INVALID_ALLERGENS', `${field} contains an invalid allergen.`)
     }
-    const trimmed = value.trim().toLowerCase()
-    if (!isSupportedAllergen(trimmed)) {
-      throw unprocessable('UNSUPPORTED_ALLERGEN', `${field} contains an unsupported allergen.`)
-    }
-    if (!normalized.includes(trimmed)) normalized.push(trimmed)
+    const allergens = allergensFor(value)
+    if (!allergens) unsupported.push(quotable(value))
+    for (const allergen of allergens ?? []) if (!normalized.includes(allergen)) normalized.push(allergen)
+  }
+  if (unsupported.length > 0) {
+    if (field.startsWith('profile.')) throw unprocessable('UNSUPPORTED_ALLERGEN', `${field} contains an unsupported allergen.`)
+    const named = [...new Set(unsupported)].slice(0, 10)
+    throw unprocessable(
+      'UNSUPPORTED_ALLERGEN',
+      `${field} contains ${named.length > 1 ? 'unsupported allergens' : 'an unsupported allergen'}: ${named.map((term) => `"${term}"`).join(', ')}. Dishes can't be checked for ${named.length > 1 ? 'them' : 'it'}, so this request was not carried out. Supported: ${SUPPORTED_ALLERGENS.join(', ')}.`,
+      { unsupported: named, supported: [...SUPPORTED_ALLERGENS] },
+    )
   }
   return normalized
 }

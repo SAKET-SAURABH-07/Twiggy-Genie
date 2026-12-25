@@ -22,11 +22,16 @@ import {
   isDishAllowedByDiet,
   isDishSafeByAllergens,
   normalizeCity,
+  normalizeSupportedAllergens,
   resolveRestrictions,
   type DietaryPreference,
   type Restrictions,
 } from './guardrails.ts'
-import { DELIVERY_FEE_PAISE, formatPaise, isHighValue, parseMoneyToPaise } from './money.ts'
+import {
+  assertAllergyNamed, assertDishFits, assertOrderable, restrictionNotice, rulesFor,
+  type ChatRestrictions, type RequestedRules, type RestrictionNotice,
+} from './chat-restrictions.ts'
+import { DELIVERY_FEE_PAISE, displayRupees, formatPaise, isHighValue, parseMoneyToPaise } from './money.ts'
 import { isRestaurantOrderable, isWithinOpenHours } from './opening-hours.ts'
 import { canonicalJson, hashSnapshot, newConfirmationId, sha256Hex } from './snapshot.ts'
 
@@ -35,6 +40,7 @@ export const CONFIRMATION_TTL_MS = 10 * 60 * 1000
 export const PREVIEW_SCHEMA_VERSION = 2
 const MAX_ETA_MINUTES = 240
 export const SIMULATOR_NOTE_PREFIX = '[SIMULATOR]'
+const CLIENT_ASSERTION_NOTE_PREFIX = '[MCP CLIENT ASSERTION]'
 
 function toDbDate(value: unknown): Date {
   if (value instanceof Date) return value
@@ -81,6 +87,8 @@ export type OrderSnapshot = {
     diet: string
     allergens: string[]
   }
+  /** Rules the caller sent with this preview. Present only when it sent some, and checked again at placement. */
+  request_restrictions?: { diet: string | null; allergens: string[] }
   delivery_address: string
   delivery_city: string
   subtotal_paise: number
@@ -108,6 +116,10 @@ export type PreviewDto = {
   subtotal: string
   deliveryFee: string
   total: string
+  /** Present only when something the customer said cannot be checked. */
+  restrictionNotice?: RestrictionNotice
+  /** Every rule this preview was checked against: saved, said in chat and sent with the request. */
+  restrictionsApplied?: { diet: string; allergens: string[] }
 }
 
 export type OrderDto = {
@@ -163,9 +175,10 @@ function buildSnapshot(params: {
   itemRows: Array<{ dish: DishRow; quantity: number }>
   profile: ProfileRow
   restrictions: Restrictions
+  requested?: OrderSnapshot['request_restrictions']
   now: Date
 }): { snapshot: OrderSnapshot; subtotalPaise: number; deliveryFeePaise: number; totalPaise: number; highValue: boolean } {
-  const { confirmationId, userId, cart, restaurant, itemRows, profile, restrictions, now } = params
+  const { confirmationId, userId, cart, restaurant, itemRows, profile, restrictions, requested, now } = params
   const items: SnapshotItem[] = []
   let subtotalPaise = 0
   let maxPrepMinutes = 0
@@ -223,6 +236,7 @@ function buildSnapshot(params: {
       diet: restrictions.diet,
       allergens: [...restrictions.allergens].sort(),
     },
+    ...(requested ? { request_restrictions: requested } : {}),
     delivery_address: profile.deliveryAddress,
     delivery_city: profile.city,
     subtotal_paise: subtotalPaise,
@@ -279,6 +293,39 @@ function assertItemsEligible(
   }
 }
 
+/**
+ * The rules beyond the saved ones, read inside the caller's transaction after its locks, so an allergy
+ * mentioned at any moment before an order is placed still stops it. They are not part of the snapshot:
+ * a prepared order that is still safe stays valid.
+ *
+ * `unchecked` is what the customer has accepted that dishes cannot be checked for. It covers those exact
+ * names and nothing else: a supported allergen, a diet or an unnamed allergy still stops the order.
+ */
+async function assertChatRules(
+  db: Database, profile: ProfileRow, itemRows: Array<{ dish: DishRow }>, requested: RequestedRules | undefined, unchecked: readonly string[] | 'ask-later',
+): Promise<{ chat: ChatRestrictions; restrictions: Restrictions }> {
+  const { restrictions, chat } = await rulesFor(db, profile.userId, profile, requested)
+  for (const { dish } of itemRows) assertDishFits(dish, restrictions, { dishId: dish.id })
+  if (unchecked === 'ask-later' || chat.unsupported.every((word) => unchecked.includes(word))) assertAllergyNamed(chat)
+  else assertOrderable(chat)
+  return { chat, restrictions }
+}
+
+/** The rules a caller sent, in the form they are stored. Undefined when it sent none. */
+function storedRequest(requested: RequestedRules | undefined): OrderSnapshot['request_restrictions'] {
+  if (requested?.diet === undefined && requested?.allergens === undefined) return undefined
+  return {
+    diet: requested.diet === undefined || requested.diet === null ? null : String(requested.diet),
+    allergens: requested.allergens === undefined ? [] : [...normalizeSupportedAllergens(requested.allergens)].sort(),
+  }
+}
+
+/** Reads them back, for the check at placement or a renewed preview. */
+export function requestedRulesOf(snapshot: Pick<OrderSnapshot, 'request_restrictions'>): RequestedRules | undefined {
+  const stored = snapshot.request_restrictions
+  return stored && { ...(stored.diet === null ? {} : { diet: stored.diet }), allergens: stored.allergens }
+}
+
 async function lockProfile(tx: unknown, userId: string): Promise<ProfileRow> {
   const executor = tx as Database
   const rows = await executor
@@ -294,7 +341,13 @@ async function lockProfile(tx: unknown, userId: string): Promise<ProfileRow> {
 export async function createPreview(
   db: Database,
   userId: string,
-  options: { clock?: () => Date } = {},
+  options: {
+    clock?: () => Date
+    /** Rules sent with this request. They only tighten the others. */
+    requested?: RequestedRules
+    /** Set only by Genie, which asks about an allergy that cannot be checked before it places anything. */
+    askAboutUncheckedLater?: boolean
+  } = {},
 ): Promise<PreviewDto> {
   const clock = options.clock ?? (() => new Date())
   const now = clock()
@@ -340,6 +393,7 @@ export async function createPreview(
 
     const mapped = itemRows.map((row) => ({ dish: row.dish, quantity: row.item.quantity }))
     assertItemsEligible(mapped, restrictions)
+    const { chat, restrictions: applied } = await assertChatRules(executor, profile, mapped, options.requested, options.askAboutUncheckedLater ? 'ask-later' : [])
 
     const confirmationId = newConfirmationId()
     const built = buildSnapshot({
@@ -350,6 +404,7 @@ export async function createPreview(
       itemRows: mapped,
       profile,
       restrictions,
+      requested: storedRequest(options.requested),
       now,
     })
     const snapshotHash = hashSnapshot(built.snapshot)
@@ -370,7 +425,11 @@ export async function createPreview(
       .returning()
     const confirmation = inserted[0]
     if (!confirmation) throw new Error('Confirmation insert returned no row')
-    return toPreviewDto(confirmation, built.snapshot, expiresAt, now)
+    return {
+      ...toPreviewDto(confirmation, built.snapshot, expiresAt, now),
+      restrictionsApplied: { diet: applied.diet, allergens: [...applied.allergens].sort() },
+      ...restrictionNotice(chat),
+    }
   })
 }
 
@@ -577,13 +636,62 @@ export async function getConfirmation(
   }
 }
 
+/**
+ * What an MCP client says its user agreed to. It is an unverified claim: the server cannot see whether
+ * anyone was asked. It is never stored as an approval row; those record only what arrived through the
+ * app's approval route or a yes in Genie chat. Calling `place_order` is itself the claim to a normal yes.
+ */
+export type ClientAssertion = { highValue: boolean; overBudget: boolean }
+export type MissingApproval = 'HIGH_VALUE' | 'OVER_BUDGET'
+
 export type PlaceOrderInput = {
   deliveryInstructions?: string
   idempotencyKey?: string
   /** Clock for opening hours only. Expiry always uses PostgreSQL time. Defaults to PostgreSQL time. */
   clock?: () => Date
-  /** Audit note for the first history row, e.g. which client carried the customer's approval. */
+  /** Audit note for the first history row. Not used when the order relied on a client assertion. */
   auditNote?: string
+  /** Set only by the MCP tool in `client` mode. REST and Genie never set it. */
+  clientAssertion?: ClientAssertion
+  /**
+   * What the customer accepted, by a yes typed in Genie, that this order cannot be checked for. Set only by
+   * chat-checkout.ts. REST and MCP have no field for it, so they always refuse such an order.
+   */
+  acknowledgedUnchecked?: readonly string[]
+}
+
+/**
+ * Checks each approval an MCP order needs on its own: one flag never covers another. Throws naming
+ * everything missing. Returns the history note when any claim was relied on, or null when the customer's
+ * own approval rows already covered it all.
+ */
+function checkClientAssertion(
+  asserted: ClientAssertion,
+  order: { hasNormal: boolean; hasHighValue: boolean; highValue: boolean; totalPaise: number; budgetPaise: number | null },
+): string | null {
+  const overBudget = order.budgetPaise !== null && order.totalPaise > order.budgetPaise
+  const missing: MissingApproval[] = []
+  const reasons: string[] = []
+  if (order.highValue && !order.hasHighValue && !asserted.highValue) {
+    missing.push('HIGH_VALUE')
+    reasons.push('above ₹2,000')
+  }
+  if (overBudget && !asserted.overBudget) {
+    missing.push('OVER_BUDGET')
+    reasons.push(`above the customer's usual budget of ${displayRupees(order.budgetPaise!)}`)
+  }
+  if (missing.length > 0) {
+    throw conflict(
+      missing[0] === 'HIGH_VALUE' ? 'HIGH_VALUE_APPROVAL_REQUIRED' : 'BUDGET_APPROVAL_REQUIRED',
+      `Not placed. The total ${displayRupees(order.totalPaise)} is ${reasons.join(' and ')}.`,
+      { missing },
+    )
+  }
+  const normal = order.hasNormal ? 'customer_approved' : 'asserted'
+  const high = !order.highValue ? 'not_required' : order.hasHighValue ? 'customer_approved' : 'asserted'
+  const budget = overBudget ? 'asserted' : 'not_required'
+  if (![normal, high, budget].includes('asserted')) return null
+  return `${CLIENT_ASSERTION_NOTE_PREFIX} normal=${normal}; high_value=${high}; over_budget=${budget}; not verified as customer consent`
 }
 
 export async function placeOrder(
@@ -709,6 +817,8 @@ export async function placeOrder(
           })
         }
       }
+      const previewed = confirmation.previewSnapshot as OrderSnapshot
+      const { chat } = await assertChatRules(executor, profile, mapped, requestedRulesOf(previewed), input.acknowledgedUnchecked ?? [])
 
       // 5. Recompute the canonical snapshot from fresh data and compare it with the preview.
       const built = buildSnapshot({
@@ -719,6 +829,7 @@ export async function placeOrder(
         itemRows: mapped,
         profile,
         restrictions,
+        requested: previewed.request_restrictions,
         now: openingClock,
       })
       const freshHash = hashSnapshot(built.snapshot)
@@ -735,6 +846,7 @@ export async function placeOrder(
       }
 
       // 6. Approvals bound to the exact snapshot hash. NORMAL always; HIGH_VALUE iff > ₹2,000.
+      //    An MCP client assertion can stand in for a missing row, but is recorded as a claim (step 7).
       const approvalRows = await executor
         .select()
         .from(orderConfirmationApprovals)
@@ -746,17 +858,21 @@ export async function placeOrder(
           approval.snapshotHash === freshHash,
       )
       const hasNormal = validApprovals.some((approval) => approval.kind === 'NORMAL')
-      if (!hasNormal) {
+      const hasHighValue = validApprovals.some((approval) => approval.kind === 'HIGH_VALUE')
+      const highValue = isHighValue(built.totalPaise)
+      let assertionNote: string | null = null
+      if (input.clientAssertion) {
+        assertionNote = checkClientAssertion(input.clientAssertion, {
+          hasNormal, hasHighValue, highValue, totalPaise: built.totalPaise,
+          budgetPaise: profile.defaultBudget === null ? null : parseMoneyToPaise(profile.defaultBudget),
+        })
+      } else if (!hasNormal) {
         throw conflict('APPROVAL_REQUIRED', 'This order confirmation has not been approved.')
-      }
-      if (isHighValue(built.totalPaise)) {
-        const hasHighValue = validApprovals.some((approval) => approval.kind === 'HIGH_VALUE')
-        if (!hasHighValue) {
-          throw conflict(
-            'HIGH_VALUE_APPROVAL_REQUIRED',
-            'Orders with a total above ₹2,000 require high-value acknowledgement.',
-          )
-        }
+      } else if (highValue && !hasHighValue) {
+        throw conflict(
+          'HIGH_VALUE_APPROVAL_REQUIRED',
+          'Orders with a total above ₹2,000 require high-value acknowledgement.',
+        )
       }
 
       // 7. Insert the order, item snapshots and initial history row.
@@ -795,8 +911,9 @@ export async function placeOrder(
         orderId: order.id,
         fromStatus: null,
         toStatus: 'PLACED',
-        changedBy: 'customer',
-        note: input.auditNote ?? 'order placed',
+        // A client's claim is not the customer's action, so it is never recorded as theirs.
+        changedBy: assertionNote === null ? 'customer' : 'system',
+        note: (assertionNote ?? input.auditNote ?? 'order placed') + (chat.unsupported.length > 0 ? `; acknowledged unchecked allergens: ${chat.unsupported.join(', ')}` : ''),
       })
 
       // 8. Single conditional consumption update bound to user, cart, version and expiry.

@@ -8,7 +8,7 @@ import { createSarvamVoice } from '../../../src/domain/voice.ts'
 import { createHarness } from '../../support/harness.ts'
 
 // 19:30 IST: dinner time, ordinary restaurants open.
-const DINNER = () => new Date('2026-12-23T14:00:00.000Z')
+const DINNER = ((n: Date) => { const t = Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate() + 1, 14, 0); return () => new Date(t) })(new Date())
 let weather: () => Promise<Response> = async () => Response.json({ current: { temperature_2m: 24.4, precipitation: 1.2, weather_code: 61 } })
 const voiceCalls: Array<{ url: string; body: unknown }> = []
 const h = createHarness(() => ({

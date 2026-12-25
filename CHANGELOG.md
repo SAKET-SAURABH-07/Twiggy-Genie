@@ -1,5 +1,33 @@
 # Changelog
 
+## Safety and reliability pass (23 and 24 December 2026)
+
+### Added
+- **Allergies and diets said in chat** apply at once to search, menus, carts, previews, orders and MCP, in English, Hinglish and Hindi.
+- **A separate yes for an allergy the data cannot check**, asked by Genie for one prepared order. Every other checkout refuses.
+- **Genie can save an allergy or stricter diet, or end one said in chat**, each only after its own question and a clear yes.
+- MCP: `preview_order` takes `diet` and `allergens` and returns `restrictionsApplied`; everyday allergen words ("milk", "groundnut", "wheat") work.
+- Limits on new accounts and evaluation tokens.
+- A second Sarvam model rewrites a reply that was cut off; the server words it itself if that fails.
+- Two evaluation scenarios, a report of the simulated clock, and `scripts/check-remote.mjs` rebuilt to check a deployment.
+
+### Fixed
+- An MCP order above ₹2,000 and above the budget needed only one flag; it needs both. Client claims are stored as claims, never as approval.
+- "Yes, but make it two" and a yes with another amount no longer place the order shown.
+- A price limit now lasts until an order is placed; a bare yes never raises it.
+- "Suggest" and "show me" no longer change the cart.
+- Planted restaurant descriptions are no longer sent to MCP clients either.
+- Questions about ingredients are answered from the labels, never by the model. Prices are no longer said to include delivery when they do not.
+- "Don't cancel my order" counted as a request to cancel.
+- A returning customer was not told that a claimed order had not been placed.
+- A dish the city does not have now comes with real alternatives.
+- `clear_cart` ignored unknown fields; `cancel_order` failed without a reason.
+
+### Changed for API users
+- Unknown fields on the MCP ordering tools are refused with `UNKNOWN_FIELD`.
+- `UNVERIFIED_ALLERGEN` and `ALLERGY_UNSPECIFIED` are new refusals after a customer has told Genie about such an allergy.
+- No migration and no new package.
+
 ## Good-to-have and bonus features (22 December 2026)
 
 ### Added

@@ -5,6 +5,7 @@ import type { TokenVerifier } from '../domain/auth.ts'
 import { createEvalUser, login, revokeToken, signup } from '../domain/auth-service.ts'
 import { getAccount, updateProfile } from '../domain/profile-service.ts'
 import { createRateLimiter } from '../domain/rate-limit.ts'
+import { clientNetwork, type ClientAddressConfig } from './client-ip.ts'
 import { extractBearerToken, parseJsonBody, requireDbPrincipal, runRoute } from './http.ts'
 
 const dietEnum = z.enum(['veg', 'eggetarian', 'nonveg', 'jain'])
@@ -48,13 +49,34 @@ const evalTokenSchema = z.object({
   budget: z.number().finite().positive().max(100000).nullish(),
 })
 
-export function createUserRoutes(db: Database, verify: TokenVerifier) {
+/** New accounts allowed in ten minutes, from one address and from everyone together. */
+export type AccountLimits = { evalPerIp: number; evalOverall: number; signupPerIp: number; signupOverall: number }
+const ACCOUNT_LIMITS: AccountLimits = { evalPerIp: 300, evalOverall: 2_000, signupPerIp: 30, signupOverall: 300 }
+
+export function createUserRoutes(
+  db: Database, verify: TokenVerifier, options: { limits?: Partial<AccountLimits>; clientAddress?: ClientAddressConfig } = {},
+) {
   const app = new Hono()
+  const limits = { ...ACCOUNT_LIMITS, ...options.limits }
+  /** Counted before any work is done, so a refused call costs nothing. */
+  const limitPer = (perIp: number, overall: number, message: string) => {
+    const [each, all] = [perIp, overall].map((limit) => createRateLimiter({ limit, windowMs: 10 * 60_000 })) as [ReturnType<typeof createRateLimiter>, ReturnType<typeof createRateLimiter>]
+    return (c: Context) => {
+      const network = clientNetwork(c, options.clientAddress ?? { sharedProxy: false })
+      if (network) each.check(network, message)
+      all.check('all', message)
+      if (network) each.hit(network)
+      all.hit('all')
+    }
+  }
+  const limitSignup = limitPer(limits.signupPerIp, limits.signupOverall, 'Too many new accounts were made just now. Please try again in a few minutes.')
+  const limitEval = limitPer(limits.evalPerIp, limits.evalOverall, 'Too many evaluation tokens were made just now. Please try again in a few minutes.')
   // Per account; a successful sign-in resets the count.
   const loginAttempts = createRateLimiter({ limit: 10, windowMs: 15 * 60_000 })
 
   const handleSignup = async (c: Context) =>
     runRoute(c, async () => {
+      limitSignup(c)
       const data = await parseJsonBody(c, signupSchema)
       const result = await signup(db, data)
       return c.json({ token: result.token }, 201)
@@ -122,6 +144,7 @@ export function createUserRoutes(db: Database, verify: TokenVerifier) {
   // Evaluation token endpoint contract: returns exactly {"token":"..."}
   app.post('/eval/token', async (c) =>
     runRoute(c, async () => {
+      limitEval(c)
       const data = await parseJsonBody(c, evalTokenSchema)
       const result = await createEvalUser(db, data)
       return c.json({ token: result.token }, 200)

@@ -28,7 +28,7 @@ export function createHarness(options: (db: Database) => Partial<AppOptions> = (
     llm,
     script(next: Script) { script = next },
     async listen(overrides: Partial<AppOptions> = {}): Promise<string> {
-      const app: ReturnType<typeof createApp> = createApp({ db: h.db, allowedOriginHostnames: [], llmClient: llm.client, ...options(h.db), ...overrides })
+      const app: ReturnType<typeof createApp> = createApp({ db: h.db, allowedOriginHostnames: [], accountLimits: { evalPerIp: 10_000, evalOverall: 10_000 }, llmClient: llm.client, ...options(h.db), ...overrides })
       return await new Promise((resolve) => {
         const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
         servers.push(server)

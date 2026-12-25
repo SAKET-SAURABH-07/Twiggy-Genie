@@ -7,7 +7,7 @@ import { streamTurn } from '../genie-stream.js'
 import { dishPhoto } from '../photos.js'
 import { onOrderUpdate, onReconnect } from '../live.js'
 import { listen, speak, stopSpeaking, voiceSupport } from '../voice.js'
-import { refreshCart, setCart, store, subscribe, tabMemory } from '../store.js'
+import { refreshCart, setCart, setUser, store, subscribe, tabMemory } from '../store.js'
 
 /** What Genie did, in plain words. Tools without a line here stay out of sight. */
 const ACTIVITY = {
@@ -24,6 +24,9 @@ const ACTIVITY = {
   get_usual_order: ['Looking up your usual', 'Looked up your usual'],
   place_order: ['Placing your order', 'Checked your yes'],
 }
+
+/** Saved with a reply by the server itself. They are not tool calls. */
+const SERVER_NOTES = new Set(['order_placed', 'profile_question', 'profile_saved', 'restriction_question', 'restriction_dropped'])
 
 /** Provider problems in the customer's words; anything else already reads well from the server. */
 const PLAIN_ERRORS = {
@@ -131,7 +134,7 @@ export function genie(root, { id }) {
   }
   /** The exact tool calls behind a reply, for anyone who wants to look. */
   function trace(turn) {
-    const calls = turn.calls.filter((c) => c.ok !== undefined && c.name !== 'order_placed')
+    const calls = turn.calls.filter((c) => c.ok !== undefined && !SERVER_NOTES.has(c.name))
     return calls.length > 0 && html`<details class="trace" ${turn.traceOpen && html`open`} data-turn="${turns.indexOf(turn)}"><summary>${plural(calls.length, 'tool call')}</summary><ol>${calls.map((c) => {
       const args = Object.entries(c.arguments ?? {}).map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`).join(', ')
       return html`<li class="${!c.ok && 'failed'}"><code>${c.name}</code>${args && html` <span>${args}</span>`}<small>${c.ok ? '' : 'Refused. '}${c.summary}</small></li>`
@@ -153,7 +156,7 @@ export function genie(root, { id }) {
       const current = turn === turns.at(-1)
       return html`<div class="turn-card">${previewBill(turn.preview, 'Your order', turn.preview.snapshot.restaurant.name, html`
         <p class="bill-note">Not ordered yet. About ${turn.preview.snapshot.restaurant.eta_minutes} min once you confirm.</p>
-        ${current && turn.done ? html`<button class="btn wide" data-action="yes">${turn.secondYes ? 'Yes, I’m sure' : 'Yes, place it'}</button><a class="btn secondary wide" href="#/review/${turn.preview.confirmationId}">Review first</a>` : current ? '' : html`<p class="bill-note">Continue below for the latest version.</p>`}`)}</div>`
+        ${current && turn.done ? html`<button class="btn wide" data-action="yes">${turn.secondYes ? 'Yes, I’m sure' : 'Yes, place it'}</button>${!turn.preview.restrictionNotice?.uncheckedAllergens.length && html`<a class="btn secondary wide" href="#/review/${turn.preview.confirmationId}">Review first</a>`}` : current ? '' : html`<p class="bill-note">Continue below for the latest version.</p>`}`)}</div>`
     }
     if (turn.cart?.items.length && turn.changedCart) {
       return html`<div class="turn-card">${cartBill(turn.cart, 'Your cart', turn.cart.restaurant?.name, turn === turns.at(-1) && html`<a class="btn wide" href="#/cart">View cart</a>`)}</div>`
@@ -258,6 +261,8 @@ export function genie(root, { id }) {
             turn.secondYes = event.preview && event.toolCalls.some((c) => c.name === 'place_order')
             if (event.order) { turn.orderId = event.order.id; loadTracking() }
             if (event.cart) setCart(event.cart)
+            // The rest of the app shows and filters by the profile.
+            if (event.toolCalls.some((c) => c.name === 'profile_saved')) backend.me().then(setUser, () => {})
             if (event.preview) tabMemory.set(`chat.${event.preview.confirmationId}`, conversationId)
           }
           redraw()

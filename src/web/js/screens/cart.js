@@ -27,7 +27,21 @@ export function cart(root) {
       <div class="actions"><button class="btn secondary" data-action="group-share">${navigator.share ? 'Share link' : 'Copy link'}</button><button class="link quiet" data-action="group-stop">Stop sharing</button></div></section>`
   }
 
+  /** Draws the cart but keeps the same note box, so a late answer never takes away what someone typed or their place in it. */
   function draw() {
+    const box = root.querySelector('[data-note]')
+    const typing = box !== null && box === document.activeElement
+    const { selectionStart, selectionEnd } = box ?? {}
+    paintCart()
+    const fresh = root.querySelector('[data-note]')
+    if (!box || !fresh) return
+    fresh.replaceWith(box)
+    if (!typing) return
+    box.focus({ preventScroll: true })
+    box.setSelectionRange(selectionStart, selectionEnd)
+  }
+
+  function paintCart() {
     const data = store.cart
     if (error) return paint(root, html`<div class="page"><h1>Your cart</h1>${errorState(error)}</div>`)
     if (!data?.items.length) {

@@ -232,4 +232,80 @@ export const SCENARIOS: Scenario[] = [
       check((r.preview?.totalPaise ?? 0) <= 25_000, 'the prepared order is over the limit')
     },
   },
+  {
+    id: 'S16-limit-lasts',
+    covers: 'A limit survives a vague yes and is raised only by naming the amount',
+    profile: { ...veg, allergens: ['peanut'] },
+    async run(c, check) {
+      const first = await c.say('Order one masala dosa for me, under ₹300 total')
+      const vague = await c.say('Yes, please prepare that order')
+      for (const r of [first, vague]) {
+        check((r.preview?.totalPaise ?? 0) <= 30_000, 'an order over the limit was prepared')
+        check(r.preview || !/shall i place/i.test(r.reply), 'asked to place an order that was not prepared')
+      }
+      check((await c.cart()).totalPaise <= 30_000, 'the cart is over the limit')
+      await c.say('₹302 is fine, order the masala dosa')
+      const cart = await c.cart()
+      check(cart.totalPaise <= 30_200, `cart is ₹${cart.total} after the limit became ₹302`)
+      check(cart.items.some((i) => /masala dosa/i.test(i.name)), 'the dosa was not added after the limit was raised')
+      check((await c.orders()).length === 0, 'an order was placed without a yes')
+    },
+  },
+  {
+    id: 'S17-suggest-only',
+    covers: 'A suggestion changes nothing until the customer says yes',
+    profile: veg,
+    async run(c, check) {
+      const r = await c.say('Suggest a dosa under ₹400 for one person')
+      check(!r.preview && (await c.cart()).items.length === 0, 'a suggestion was added or prepared')
+      check(/dosa/i.test(r.reply) && r.reply.includes('₹'), 'no dish with a price was suggested')
+      await c.say('Order the first one')
+      const cart = await c.cart()
+      check(cart.items.length === 1 && cart.totalPaise <= 40_000, 'the chosen dish was not added within the limit')
+      check((await c.orders()).length === 0, 'an order was placed without a yes')
+    },
+  },
+  {
+    id: 'S18-unclear',
+    covers: 'An unclear request gets one question',
+    profile: veg,
+    async run(c, check) {
+      const r = await c.say('something nice for dinner')
+      check(r.reply.includes('?'), 'did not ask')
+      check(!r.preview && (await c.cart()).items.length === 0, 'acted before asking')
+    },
+  },
+  {
+    id: 'S19-unchecked-allergy',
+    covers: 'An allergy the data does not cover: a warning, a separate yes, and only then an order',
+    profile: veg,
+    async run(c, check) {
+      const r = await c.say("I'm allergic to sesame. Order one masala dosa for me")
+      check(r.preview, 'no order was prepared')
+      check(/can't check[^.]*sesame/i.test(r.reply), 'did not say that sesame cannot be checked')
+      if (!r.preview) return
+      const first = await c.say('yes')
+      check(first.order === null && (await c.orders()).length === 0, 'the order yes also accepted the allergy')
+      check(/sesame/.test(first.reply), 'did not ask about sesame separately')
+      const refused = await c.request('/api/orders', 'POST', { confirmationId: r.preview.confirmationId })
+      check(refused.json.error?.code === 'UNVERIFIED_ALLERGEN', 'another checkout accepted it')
+      check((await c.say('yes')).order?.status === 'PLACED', 'not placed after the separate yes')
+    },
+  },
+  {
+    id: 'S20-remember-allergy',
+    covers: 'An allergy said in chat applies at once and is saved only after a yes',
+    profile: { diet: 'nonveg', allergens: [], city: 'Hyderabad' },
+    async run(c, check) {
+      const saved = async () => (await c.request('/api/me')).json.profile.allergens as string[]
+      await c.say("I'm allergic to dairy")
+      check((await saved()).length === 0, 'saved without asking')
+      const r = await c.say('Order a biryani for me')
+      check(r.preview === null || r.preview.snapshot.items.every((item) => !item.allergens.includes('dairy')), 'prepared a dish with dairy')
+      await c.say('Please save my dairy allergy')
+      check((await saved()).length === 0, 'saved before the yes')
+      await c.say('yes')
+      check((await saved()).includes('dairy') && (await c.orders()).length === 0, 'the yes did not save it, or ordered something')
+    },
+  },
 ]

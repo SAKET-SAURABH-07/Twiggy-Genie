@@ -2,6 +2,9 @@ import { notifyUser } from './live-events.ts'
 import { and, eq, sql } from 'drizzle-orm'
 import type { Database } from '../db/client.ts'
 import { cartItems, carts, dishes, restaurants, userProfiles } from '../db/schema/index.ts'
+import {
+  assertAllergyNamed, assertDishFits, restrictionNotice, rulesFor, type RequestedRules, type RestrictionNotice,
+} from './chat-restrictions.ts'
 import { conflict, notFound, unprocessable } from './errors.ts'
 import {
   isDishAllowedByDiet,
@@ -49,6 +52,8 @@ export type CartDto = {
   subtotal: string
   deliveryFee: string
   total: string
+  /** Present only when something the customer said cannot be checked. */
+  restrictionNotice?: RestrictionNotice
 }
 
 function assertQuantity(quantity: number) {
@@ -76,10 +81,8 @@ export async function buildCartDto(
   now: Date,
 ): Promise<CartDto> {
   const profile = await requireProfileRow(db, userId)
-  const restrictions = resolveRestrictions({
-    dietaryPreference: profile.dietaryPreference,
-    allergens: profile.allergens,
-  })
+  const { restrictions, chat } = await rulesFor(db, userId, profile)
+  const notice = restrictionNotice(chat)
   const cartRows = await db
     .select()
     .from(carts)
@@ -98,6 +101,7 @@ export async function buildCartDto(
       subtotal: '0.00',
       deliveryFee: '0.00',
       total: '0.00',
+      ...notice,
     }
   }
 
@@ -161,6 +165,7 @@ export async function buildCartDto(
     subtotal: formatPaise(subtotalPaise),
     deliveryFee: formatPaise(deliveryFeePaise),
     total: formatPaise(totalPaise),
+    ...notice,
   }
 }
 
@@ -172,7 +177,7 @@ export async function addItem(
   db: Database,
   userId: string,
   /** `restaurantId` may be omitted: a dish belongs to exactly one restaurant. */
-  input: { restaurantId?: string; dishId: string; quantity: number },
+  input: { restaurantId?: string; dishId: string; quantity: number } & RequestedRules,
   clock: () => Date,
 ): Promise<CartDto> {
   assertQuantity(input.quantity)
@@ -210,6 +215,9 @@ export async function addItem(
     if (!isDishSafeByAllergens(dish, restrictions.allergens)) {
       throw unprocessable('ALLERGEN_VIOLATION', 'This dish conflicts with a saved allergen.')
     }
+    const rules = await rulesFor(tx as unknown as Database, userId, profile, input)
+    assertDishFits(dish, rules.restrictions)
+    assertAllergyNamed(rules.chat)
 
     // Race-safe active cart creation: ON CONFLICT DO NOTHING on the partial
     // unique index `carts_one_active_per_user_idx`, then lock the winning row.
@@ -279,6 +287,7 @@ export async function updateItem(
   dishId: string,
   quantity: number,
   clock: () => Date,
+  requested: RequestedRules = {},
 ): Promise<CartDto> {
   assertQuantity(quantity)
   const now = clock()
@@ -309,12 +318,17 @@ export async function updateItem(
       .limit(1)
     const row = itemRows[0]
     if (!row) throw notFound('CART_ITEM_NOT_FOUND', 'Cart item not found.')
-    if (!isDishAllowedByDiet(row.dish, restrictions.diet)) {
+    // Taking some out is always allowed. What is left is still checked before any order.
+    const raising = quantity > row.item.quantity
+    if (raising && !isDishAllowedByDiet(row.dish, restrictions.diet)) {
       throw unprocessable('DIETARY_VIOLATION', 'This dish is not compatible with the saved dietary preference.')
     }
-    if (!isDishSafeByAllergens(row.dish, restrictions.allergens)) {
+    if (raising && !isDishSafeByAllergens(row.dish, restrictions.allergens)) {
       throw unprocessable('ALLERGEN_VIOLATION', 'This dish conflicts with a saved allergen.')
     }
+    const rules = await rulesFor(tx as unknown as Database, userId, profile, requested)
+    if (raising || requested.diet !== undefined || requested.allergens !== undefined) assertDishFits(row.dish, rules.restrictions)
+    if (raising) assertAllergyNamed(rules.chat)
     await tx
       .update(cartItems)
       .set({ quantity, updatedAt: new Date() })

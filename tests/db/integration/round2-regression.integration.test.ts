@@ -22,7 +22,7 @@ const url = requireDatabaseUrl(process.env['TEST_DATABASE_URL'], 'TEST_DATABASE_
 if (!/(?:^|[_-])test(?:$|[_-])/i.test(new URL(url).pathname.slice(1))) throw new Error('Refusing to reset a non-test database')
 
 // 13:00 IST: every 10:00-23:00 restaurant is open.
-const LUNCH = () => new Date('2026-12-23T07:30:00.000Z')
+const LUNCH = ((n: Date) => { const t = Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate() + 1, 7, 30); return () => new Date(t) })(new Date())
 
 let connection: ReturnType<typeof createDatabase>
 let db: Database
