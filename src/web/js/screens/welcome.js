@@ -1,5 +1,5 @@
 import { backend, setToken } from '../api.js'
-import { busy, html, onActions, paint } from '../dom.js'
+import { busy, focusHeading, html, onActions, paint, patch } from '../dom.js'
 import { thali } from '../components.js'
 import { ALLERGENS, CITIES, DIETS } from '../format.js'
 import { refreshCart, setUser } from '../store.js'
@@ -27,7 +27,7 @@ export function welcome(root) {
   let step = 0
   let draft = { allergens: [] }
 
-  const signIn = () => html`<form data-submit="signin" class="stack" novalidate>
+  const signIn = (enters) => html`<form data-submit="signin" class="stack ${enters}" data-key="signin" novalidate>
     <h1>Welcome back</h1>
     ${field('Email', html`<input name="email" type="email" autocomplete="email" required>`)}
     ${password({ box: html`<input name="password" type="password" autocomplete="current-password" required>` })}
@@ -48,8 +48,9 @@ export function welcome(root) {
       ${field('Address', html`<input name="deliveryAddress" autocomplete="street-address" maxlength="500" value="${draft.deliveryAddress}" required>`)}
       ${field('Usual budget per order (optional)', html`<input name="defaultBudget" type="number" inputmode="numeric" min="1" max="100000" value="${draft.defaultBudget}">`, 'In rupees. A guide for Genie, never a block.')}`,
   ]
-  const signUp = () => html`<form data-submit="next" class="stack" novalidate>
-    <div><p class="muted">Step ${step + 1} of 3</p><div class="progress" aria-hidden="true">${[0, 1, 2].map((n) => html`<i class="${n <= step && 'on'}"></i>`)}</div></div>${steps[step]()}
+  /** Stays from step to step, so the bars fill instead of being drawn again. */
+  const progress = () => html`<div class="signup-steps"><p class="muted">Step ${step + 1} of 3</p><div class="progress" aria-hidden="true">${[0, 1, 2].map((n) => html`<i class="${n <= step && 'on'}"></i>`)}</div></div>`
+  const signUp = (enters) => html`<form data-submit="next" class="stack ${enters}" data-key="step-${step}" novalidate>${steps[step]()}
     <p class="form-error" role="alert"></p>
     <button class="btn wide big">${step === 2 ? 'Create account' : 'Continue'}</button>
     ${step > 0
@@ -57,12 +58,13 @@ export function welcome(root) {
       : html`<p>Already have an account? <button type="button" class="link" data-action="mode" data-mode="signin">Sign in</button></p>`}
   </form>`
 
-  function draw() {
-    paint(root, html`<div class="welcome">
-      <div class="welcome-table night">${thali()}<p>Food that suits you, brought to your door.</p></div>
-      <div class="welcome-form">${mode === 'signin' ? signIn() : signUp()}
-        <p class="small"><a href="#/developer">Developer access</a></p></div>
-    </div>`)
+  paint(root, html`<div class="welcome">
+    <div class="welcome-table band">${thali()}<p>Food that suits you, brought to your door.</p></div>
+    <div class="welcome-form"></div></div>`)
+  /** Only the form changes; the table beside it stays as it is. `enters` says which way the new step comes from. */
+  function draw(enters = '') {
+    patch(root.querySelector('.welcome-form'), html`${mode === 'signup' && progress()}${mode === 'signin' ? signIn(enters) : signUp(enters)}
+      <p class="small"><a href="#/developer">Developer access</a></p>`)
   }
   const fail = (form, message) => { form.querySelector('.form-error').textContent = message }
   const valid = (form) => {
@@ -76,8 +78,8 @@ export function welcome(root) {
 
   draw()
   return onActions(root, {
-    mode: (el) => { mode = el.dataset.mode; step = 0; draw() },
-    back: () => { step -= 1; draw() },
+    mode: (el) => { mode = el.dataset.mode; step = 0; draw(); focusHeading(root.querySelector('h1')) },
+    back: () => { step -= 1; draw('back'); focusHeading(root.querySelector('h1')) },
     reveal: (el) => {
       const input = el.closest('.secret').querySelector('input')
       const show = input.type === 'password'
@@ -102,7 +104,7 @@ export function welcome(root) {
       draft = { ...draft, ...Object.fromEntries(data), ...(step === 1 ? { allergens: data.getAll('allergens') } : {}) }
       if (step < 2) {
         step += 1
-        draw()
+        draw('forward')
         root.querySelector('input, select')?.focus()
         return
       }
@@ -113,7 +115,7 @@ export function welcome(root) {
           await enter(token)
         } catch (error) {
           fail(form, error.message)
-          if (error.code === 'EMAIL_EXISTS') { step = 0; draw(); fail(root.querySelector('form'), error.message) }
+          if (error.code === 'EMAIL_EXISTS') { step = 0; draw('back'); fail(root.querySelector('form'), error.message) }
         }
       })
     },

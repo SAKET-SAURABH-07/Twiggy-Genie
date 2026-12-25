@@ -78,6 +78,8 @@ const newUser = async (profile = {}) =>
 
 async function openPage(token?: string, width = 1360, height = 860): Promise<Page> {
   const context = await browser.newContext({ viewport: { width, height } })
+  // The TypeScript loader wraps named functions in a helper that a page does not have.
+  await context.addInitScript('globalThis.__name = (value) => value')
   const page = await context.newPage()
   page.setDefaultTimeout(10_000)
   page.on('pageerror', (error) => problems.push(`page error: ${error.message}`))
@@ -932,7 +934,8 @@ test('redesign: Genie over several turns, with dishes added, changed and removed
   await say('something else')
   await page.getByText('How spicy would you like it?').last().waitFor()
   assert.equal(await page.locator('.suggestion').count(), 2)
-  assert.equal(await page.getByLabel('Message Genie').getAttribute('placeholder'), 'Reply to Genie')
+  // The hint changes once the reply has ended, just after its last words appear.
+  await page.locator('textarea[placeholder="Reply to Genie"]').waitFor()
   // Only the server's own fixed questions get Yes and No buttons.
   assert.equal(await page.locator('.quick').count(), 0)
   script = ({ outputs }) => outputs.length === 0 ? { tools: [{ name: 'view_cart' }] }
@@ -974,7 +977,11 @@ test('redesign: the dish dialog fits every screen, keeps the keyboard inside, an
     await page.keyboard.press('Enter')
     const dialog = page.locator('dialog[open]')
     await dialog.waitFor()
-    await page.waitForTimeout(350)
+    // Until it has finished opening, however busy the computer is.
+    await dialog.evaluate(async (el) => {
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame)
+      await Promise.all(el.getAnimations().map((a) => a.finished))
+    })
     const box = (await dialog.boundingBox())!
     assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width + 0.5 && box.y + box.height <= height + 0.5, `fits ${width}x${height}: ${JSON.stringify(box)}`)
     const add = (await dialog.getByRole('button', { name: /^Add ·/ }).boundingBox())!
@@ -999,21 +1006,26 @@ test('redesign: with reduced motion nothing keeps moving and nothing waits to ap
     await page.goto(base + address)
     await page.reload()
     await page.locator('main h1').first().waitFor()
+    // Placeholders breathe while something is really loading, however busy the computer is.
+    await page.waitForFunction(() => !document.querySelector('main .skeleton'))
     await page.waitForTimeout(250)
     const found = await page.evaluate(() => ({
       moving: document.getAnimations().filter((a) => a.playState === 'running' && a.timeline === document.timeline).map((a) => (a as CSSAnimation).animationName),
-      hidden: [...document.querySelectorAll('main [data-reveal]')].filter((el) => getComputedStyle(el).opacity !== '1').length,
+      hidden: [...document.querySelectorAll('main, main .view, main li')].filter((el) => getComputedStyle(el).opacity !== '1').length,
     }))
     assert.deepEqual(found, { moving: [], hidden: 0 }, address)
   }
   await page.context().close()
 })
 
-test('redesign: scrolling to the end of Explore reveals every card, and photos that fail become plain tiles', async () => {
+test('redesign: every card on Explore shows without scrolling to it, and photos that fail become plain tiles', async () => {
   const token = await newUser()
   const page = await openPage(token)
+  await page.waitForTimeout(300)
+  const cards = await page.evaluate(() => [...document.querySelectorAll('.cards > li')].map((el) => el.checkVisibility({ opacityProperty: true }) && getComputedStyle(el).opacity === '1'))
+  assert.ok(cards.length >= 6 && cards.every(Boolean))
   await page.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += 300) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 40)) } })
-  await page.waitForFunction(() => [...document.querySelectorAll('main [data-reveal]')].every((el) => getComputedStyle(el).opacity === '1'))
+  await page.waitForFunction(() => [...document.images].every((i) => i.complete))
   const broken = () => page.evaluate(() => [...document.images].filter((i) => i.complete && i.naturalWidth === 0).length)
   assert.equal(await broken(), 0)
   await page.route('**/photos/**', (route) => route.abort())
@@ -1108,6 +1120,772 @@ test('redesign: a menu has a heading while it loads, and placeholders cannot be 
   release()
   await page.locator('.dish').first().waitFor()
   assert.equal(await page.locator('main h1').count(), 1)
+  await page.context().close()
+})
+
+/** What is wrong with the colours on screen: pale surfaces, and text that is hard to read on what is really behind it. */
+const colourFaults = (page: Page) => page.evaluate(() => {
+  const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
+  const rgb = (value: string) => { c.clearRect(0, 0, 1, 1); c.fillStyle = value; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data] as [number, number, number, number] }
+  const lum = (v: readonly number[]) => { const f = (x: number) => ((x /= 255) <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * f(v[0]!) + 0.7152 * f(v[1]!) + 0.0722 * f(v[2]!) }
+  const root = document.querySelector('dialog[open]') ?? document.body
+  const name = (el: Element) => `${el.tagName}.${el.getAttribute('class') ?? ''}`
+  const faults: string[] = []
+  for (const el of [root, ...root.querySelectorAll('*')]) {
+    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest('.sr, .skip')) continue
+    const box = el.getBoundingClientRect(), back = rgb(getComputedStyle(el).backgroundColor)
+    // Green, yellow and red may be bright. A surface that is bright without much colour is a leftover.
+    if (box.width * box.height > 150 && back[3] > 60 && lum(back) > 0.25 && Math.max(...back.slice(0, 3)) - Math.min(...back.slice(0, 3)) < 90) faults.push(`pale surface ${name(el)} rgb(${back.slice(0, 3)})`)
+  }
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  while (walk.nextNode()) {
+    const el = walk.currentNode.parentElement!, text = walk.currentNode.textContent!.trim()
+    if (!text || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest('.sr, .skip, script, style, noscript, .place, #toast')) continue
+    let back: readonly number[] | null = null
+    for (let n: Element | null = el; n && !back; n = n.parentElement) {
+      // The chosen tab's green marker is drawn by its parent.
+      if (n.matches('.tabs [aria-current]')) back = rgb(getComputedStyle(n.parentElement!, '::before').backgroundColor)
+      else { const v = rgb(getComputedStyle(n).backgroundColor); if (v[3] > 230) back = v }
+    }
+    const style = getComputedStyle(el), a = lum(rgb(style.color)), b = lum(back ?? [16, 19, 15])
+    const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), size = parseFloat(style.fontSize)
+    if (ratio < (size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700) ? 3 : 4.5)) faults.push(`${ratio.toFixed(2)} ${name(el)} "${text.slice(0, 30)}"`)
+  }
+  return [...new Set(faults)]
+})
+
+test('redesign: every screen and state is dark and readable, with nothing pale left over', async () => {
+  const token = await newUser({ allergens: ['peanut'] })
+  const page = await openPage(undefined, 1360, 860)
+  const check = async (where: string) => { await page.waitForTimeout(300); assert.deepEqual(await colourFaults(page), [], where) }
+  await check('sign in')
+  await page.getByRole('button', { name: 'Create an account' }).click()
+  await page.getByLabel('Your name').fill('Meera')
+  await page.getByLabel('Email').fill('dark@example.com')
+  await page.getByLabel('Password').fill('correct-horse-9')
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.getByLabel('Peanut').check()
+  await check('sign up, with a choice made')
+  await page.evaluate((value) => localStorage.setItem('twiggy.session', value), token)
+  await page.goto(`${base}#/explore`)
+  await page.reload()
+  await page.locator('.cards .card').first().waitFor()
+  for (const [address, ready] of [['#/cart', '.empty'], ['#/orders', '.empty'], ['#/account', '.panel'], ['#/credits', 'h1'], ['#/developer', 'h1']] as const) {
+    await page.goto(base + address)
+    await page.locator(`main ${ready}`).first().waitFor()
+    await check(`${address} with nothing in it`)
+  }
+  await fillCart(token, 2)
+  script = orderByChat
+  for (const width of [1360, 390]) {
+    await page.setViewportSize({ width, height: 860 })
+    for (const [address, ready] of [['#/explore', '.cards .card'], ['#/restaurant/R058', '.dish'], ['#/cart', '.line'], ['#/review', '.bill'], ['#/genie', '.starters']] as const) {
+      await page.goto(`${base}#/credits`)
+      await page.goto(base + address)
+      await page.reload()
+      await page.locator(`main ${ready}`).first().waitFor()
+      await check(`${address} at ${width}`)
+    }
+  }
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await page.goto(`${base}#/restaurant/R058`)
+  await page.getByRole('button', { name: /^Choose / }).first().click()
+  await check('choosing a dish')
+  await page.keyboard.press('Escape')
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  // Under the pointer and switched off, a button must still be readable.
+  for (const [address, buttons] of [['#/restaurant/R058', '.chip, .dish-side .btn, .side .btn'], ['#/cart', '.btn, .stepper button, .link'], ['#/account', '.choice, .btn']] as const) {
+    await page.goto(base + address)
+    await page.locator(`main ${buttons}`).first().waitFor()
+    for (const button of (await page.locator(`main :is(${buttons})`).all()).slice(0, 8)) {
+      await button.hover()
+      await page.waitForTimeout(170)
+      assert.deepEqual(await colourFaults(page), [], `hover on ${address}`)
+    }
+    await page.evaluate(() => document.querySelectorAll('main button').forEach((b) => { (b as HTMLButtonElement).disabled = true }))
+    await check(`${address} with its buttons off`)
+  }
+  await page.goto(`${base}#/genie`)
+  await page.getByLabel('Message Genie').fill('order one biryani')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'Yes, place it' }).waitFor()
+  await check('a Genie reply with an order to confirm')
+  await page.getByRole('button', { name: 'Yes, place it' }).click()
+  await page.goto(`${base}#/orders`)
+  await page.locator('.order-card').first().waitFor()
+  await check('My Orders')
+  await page.locator('.order-card').first().click()
+  await page.getByRole('button', { name: 'Cancel order' }).click()
+  await check('the cancel question')
+  // Taking something away never looks like going ahead.
+  const [away, keep] = await page.evaluate(() => ['.btn.danger', '.btn:not(.danger)'].map((s) => getComputedStyle(document.querySelector(`dialog ${s}`)!).backgroundColor))
+  assert.notEqual(away, keep)
+  await page.getByRole('button', { name: 'I ordered by mistake' }).click()
+  await page.getByRole('heading', { name: /cancelled/i }).waitFor()
+  await check('a cancelled order')
+  await page.context().close()
+})
+
+test('redesign: movement uses only transform, opacity and colour, hover needs a mouse, and nothing runs at rest', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const page = await openPage(token)
+  const found = await page.evaluate(() => {
+    const cheap = new Set(['opacity', 'scale', 'translate', 'rotate', 'transform', 'color', 'background-color', 'border-color', 'visibility', 'overlay', 'display', 'none', 'stroke-dashoffset', 'animation-timing-function', 'animation-composition'])
+    const faults: string[] = []
+    const walk = (rules: CSSRuleList, gated: boolean) => {
+      for (const rule of rules) {
+        if (rule instanceof CSSKeyframesRule) for (const k of rule.cssRules) for (const p of (k as CSSKeyframeRule).style) if (!cheap.has(p)) faults.push(`@keyframes ${rule.name}: ${p}`)
+        if (rule instanceof CSSStyleRule) {
+          for (const p of rule.style.transitionProperty.split(',').map((x) => x.trim()).filter(Boolean)) if (!cheap.has(p)) faults.push(`${rule.selectorText}: transition ${p}`)
+          if (!gated && /:hover/.test(rule.selectorText)) faults.push(`${rule.selectorText}: hover without a mouse`)
+        }
+        if ('cssRules' in rule && !(rule instanceof CSSKeyframesRule)) walk(rule.cssRules as CSSRuleList, gated || (rule instanceof CSSMediaRule && /hover: hover/.test(rule.conditionText)))
+      }
+    }
+    for (const sheet of document.styleSheets) walk(sheet.cssRules, false)
+    return faults
+  })
+  assert.deepEqual(found, [])
+  for (const [address, ready] of [['#/explore', '.cards .card'], ['#/restaurant/R058', '.dish'], ['#/cart', '.line'], ['#/genie', '.starters'], ['#/orders', '.empty']] as const) {
+    await page.goto(base + address)
+    await page.locator(`main ${ready}`).first().waitFor()
+    await page.waitForTimeout(700)
+    assert.deepEqual(await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').map((a) => (a as CSSAnimation).animationName)), [], address)
+  }
+  await page.context().close()
+})
+
+test('redesign: a dialog can turn back halfway, quick presses never hide a number, and choices do not push each other', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  for (const [width, height] of [[1360, 860], [390, 844]] as const) {
+    const page = await openPage(token, width, height)
+    await page.goto(`${base}#/restaurant/R058`)
+    await page.locator('.dish').first().waitFor()
+    await page.waitForTimeout(400)
+    for (const part of [0.3, 0.7]) {
+      const turn = await page.evaluate(async (at) => {
+        const frame = () => new Promise(requestAnimationFrame)
+        const opener = document.querySelector<HTMLElement>('.dish-side .btn')!
+        opener.focus()
+        opener.click()
+        const dialog = document.querySelector('dialog')!
+        // How open it is, from 0 to 1: by opacity in the middle of a screen, by place when it is a sheet.
+        const open = () => innerWidth > 760 ? Number(getComputedStyle(dialog).opacity) : dialog.offsetHeight ? (innerHeight - dialog.getBoundingClientRect().top) / dialog.offsetHeight : 0
+        const start = performance.now()
+        while (performance.now() - start < at) await frame()
+        const cut = open()
+        dialog.close()
+        const path = [] as number[]
+        const free = getComputedStyle(dialog).pointerEvents === 'none'
+        while (dialog.isConnected) { path.push(open()); await frame() }
+        return { cut, path, free, focus: document.activeElement === opener }
+      }, 200 * part)
+      assert.ok(turn.cut > 0 && turn.path[0]! <= turn.cut + 0.02 && turn.path.every((v, i) => i === 0 || v <= turn.path[i - 1]! + 0.02), `closes from where it was at ${width}: ${JSON.stringify(turn)}`)
+      assert.ok(turn.free && turn.focus, 'the page can be used at once and the keyboard is back')
+    }
+    // Opened and closed five times within a second.
+    await page.evaluate(async () => { for (let i = 0; i < 5; i++) { document.querySelector<HTMLElement>('.dish-side .btn')!.click(); await new Promise((r) => setTimeout(r, 90)); document.querySelector<HTMLDialogElement>('dialog[open]')!.close(); await new Promise((r) => setTimeout(r, 90)) } })
+    await page.waitForFunction(() => !document.querySelector('dialog'))
+    await page.goto(`${base}#/cart`)
+    await page.locator('.stepper').first().waitFor()
+    await page.waitForTimeout(300)
+    await page.evaluate(() => {
+      const w = window as any
+      w.lowest = 1
+      const look = () => { for (const el of document.querySelectorAll('.stepper .num b, .line-total b, .bill-total b, .count')) if (el.checkVisibility()) w.lowest = Math.min(w.lowest, Number(getComputedStyle(el).opacity)); requestAnimationFrame(look) }
+      look()
+    })
+    for (let i = 0; i < 4; i++) await page.getByRole('button', { name: /^One more/ }).first().click()
+    await page.waitForTimeout(250)
+    assert.equal(await page.evaluate(() => (window as any).lowest), 1)
+    for (let i = 0; i < 4; i++) await page.getByRole('button', { name: /^One less/ }).first().click()
+    await page.goto(`${base}#/account`)
+    await page.locator('.choice').first().waitFor()
+    const places = () => page.evaluate(() => [...document.querySelectorAll('.choice')].map((el) => { const b = el.getBoundingClientRect(); return [b.left, b.width] }))
+    const before = await places()
+    await page.getByLabel('Peanut').check()
+    await page.waitForTimeout(200)
+    assert.deepEqual(await places(), before)
+    await page.context().close()
+  }
+})
+
+test('redesign: on the narrowest phone the checkout steps stay on one line and the search hint is not cut', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const page = await openPage(token, 320, 640)
+  const room = await page.evaluate(() => {
+    const input = document.querySelector<HTMLInputElement>('.search input')!, style = getComputedStyle(input), c = document.createElement('canvas').getContext('2d')!
+    c.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+    return input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - c.measureText(input.placeholder).width
+  })
+  assert.ok(room >= 0, `${room}px left`)
+  await page.goto(`${base}#/cart`)
+  await page.locator('.steps').waitFor()
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.steps li')].map((li) => li.getBoundingClientRect().height < 34 && li.getBoundingClientRect().right <= innerWidth)), [true, true, true])
+  await page.context().close()
+})
+
+test('redesign: only opening a menu on a computer copies the screen to carry its photo; tabs and phones never do', async () => {
+  const token = await newUser()
+  for (const [width, height, wanted] of [[1360, 860, 1], [390, 844, 0]] as const) {
+    const page = await openPage(token, width, height)
+    await page.evaluate(() => { const w = window as any, real = document.startViewTransition.bind(document); w.copies = 0; document.startViewTransition = ((change: any) => { w.copies++; return real(change) }) as any })
+    for (const name of [/Orders/, /Genie/, /Explore/]) { await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name }).click(); await page.waitForTimeout(150) }
+    assert.equal(await page.evaluate(() => (window as any).copies), 0, `tabs at ${width}`)
+    await page.locator('a.card').first().click()
+    await page.locator('.dish').first().waitFor()
+    assert.equal(await page.evaluate(() => (window as any).copies), wanted, `a menu at ${width}`)
+    await page.context().close()
+  }
+})
+
+test('redesign: a slow answer about the old cart never undoes a press of + made after it was asked for', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const page = await openPage(token)
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  let first = true
+  await page.route('**/api/cart', async (route) => {
+    if (!first) return route.continue()
+    first = false
+    // The server answers now, with the old quantity; the answer reaches the page late.
+    const response = await route.fetch()
+    await held
+    await route.fulfill({ response })
+  })
+  await page.goto(`${base}#/cart`)
+  const more = page.getByRole('button', { name: /^One more/ }).first()
+  const shown = page.locator('.stepper .num').first()
+  await more.click()
+  await page.waitForFunction(() => document.querySelector('.stepper .num')?.textContent === '2')
+  release()
+  await page.waitForTimeout(400)
+  assert.equal(await shown.innerText(), '2')
+  await more.click()
+  await page.waitForFunction(() => document.querySelector('.stepper .num')?.textContent === '3')
+  assert.equal((await api('/api/cart', token)).items[0].quantity, 3)
+  await page.context().close()
+})
+
+test('redesign: with reduced motion a dialog still fades but does not travel, and a changing order does not push the page', async () => {
+  const token = await newUser()
+  const page = await openPage(token, 390, 844)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto(`${base}#/restaurant/R058`)
+  await page.locator('.dish').first().waitFor()
+  const seen = await page.evaluate(async () => {
+    document.querySelector<HTMLElement>('.dish-side .btn')!.click()
+    const dialog = document.querySelector('dialog')!, tops = new Set<number>(), fades: number[] = []
+    for (let i = 0; i < 90 && fades.at(-1) !== 1; i++) { tops.add(Math.round(dialog.getBoundingClientRect().top)); fades.push(Number(getComputedStyle(dialog).opacity)); await new Promise(requestAnimationFrame) }
+    return { tops: [...tops], fades }
+  })
+  assert.equal(seen.tops.length, 1, `stays in place: ${seen.tops}`)
+  assert.ok(seen.fades[0]! < 1 && seen.fades.at(-1) === 1, `fades in: ${seen.fades}`)
+  await page.keyboard.press('Escape')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await fillCart(token, 1)
+  const preview = await api('/api/orders/preview', token, 'POST')
+  await api(`/api/orders/confirmations/${preview.confirmationId}/approve`, token, 'POST', { kind: 'NORMAL', snapshotHash: preview.snapshotHash })
+  const { order } = await api('/api/orders', token, 'POST', { confirmationId: preview.confirmationId })
+  await page.goto(`${base}#/orders/${order.id}`)
+  await page.locator('.timeline').waitFor()
+  await page.waitForTimeout(500)
+  await page.evaluate(() => { const w = window as any; w.shift = 0; new PerformanceObserver((list) => { for (const e of list.getEntries()) w.shift += (e as any).value }).observe({ type: 'layout-shift' }) })
+  for (let step = 2; step <= 5; step++) {
+    await simulateAdvanceOrder(connection.db, order.id)
+    await page.waitForFunction((n) => document.querySelectorAll('.timeline time').length === n, step)
+    await page.waitForTimeout(250)
+  }
+  assert.ok(await page.evaluate(() => (window as any).shift) < 0.05, `moved by ${await page.evaluate(() => (window as any).shift)}`)
+  await page.context().close()
+})
+
+/** Records every movement started by a script on this page: what moved, and how. */
+const watchMoves = (page: Page) => page.evaluate(() => {
+  const w = window as any, real = Element.prototype.animate
+  w.moves = []
+  Element.prototype.animate = function (frames: any, options: any) { w.moves.push({ on: `${this.tagName}.${this.className}`, key: (this as HTMLElement).dataset.key, frames: JSON.stringify(frames), delay: options.delay ?? 0 }); return real.call(this, frames, options) }
+})
+const moves = (page: Page) => page.evaluate(() => (window as any).moves.splice(0)) as Promise<Array<{ on: string; key?: string; frames: string; delay: number }>>
+const focused = (page: Page) => page.evaluate(() => { const el = document.activeElement!; return el === document.body ? 'nothing' : el.getAttribute('aria-label') ?? el.textContent!.trim() })
+
+test('audit N1: a page without a tab marks no tab, and coming back does not slide the marker in from another one', async () => {
+  for (const [bar, width] of [['#tabbar', 390], ['.tabs', 1360]] as const) {
+    const page = await openPage(await newUser(), width, 844)
+    const marker = () => page.evaluate((s) => { const m = getComputedStyle(document.querySelector(s)!, '::before'); return { seen: Number(m.opacity), x: parseFloat(m.translate) || 0 } }, bar)
+    const press = (name: string) => page.evaluate(async ([s, label]) => {
+      const el = document.querySelector(s!)!, places: number[] = []
+      ;[...el.querySelectorAll('a')].find((a) => a.textContent!.includes(label!))!.click()
+      for (let i = 0; i < 25; i++) { await new Promise(requestAnimationFrame); if (el.getAttribute('data-at') !== '-1') places.push(Math.round(parseFloat(getComputedStyle(el, '::before').translate) || 0)) }
+      return [...new Set(places)]
+    }, [bar, name])
+    await page.goto(`${base}#/orders`)
+    await page.waitForTimeout(350)
+    await page.goto(`${base}#/account`)
+    await page.locator('.settings').waitFor()
+    await page.waitForTimeout(350)
+    assert.equal((await marker()).seen, 0, `${bar} on Account`)
+    assert.equal(await page.locator(`${bar} [aria-current]`).count(), 0)
+    // The first drawn places still belong to Account; from the change on there is one place only.
+    const back = (await press('Cart')).filter((x) => x !== 0)
+    assert.equal(back.length, 1, `${bar} appears in place: ${back}`)
+    await page.waitForTimeout(300)
+    assert.equal((await marker()).seen, 1)
+    assert.ok((await press('Genie')).length > 2, `${bar} slides between tabs`)
+    await page.context().close()
+  }
+})
+
+test('audit N2: a message says what kind it is by role, shape and colour, and is still there on the page it leads to', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const page = await openPage(token)
+  const toast = page.locator('#toast.show')
+  const look = () => page.evaluate(() => { const t = document.getElementById('toast')!, s = getComputedStyle(t, '::before'); return [t.getAttribute('role'), t.getAttribute('aria-live'), t.dataset['tone'], s.content, s.backgroundColor] })
+  await page.goto(`${base}#/restaurant/${(await api('/api/cart', token)).restaurant.id}`)
+  await page.getByRole('button', { name: /^Choose / }).first().click()
+  await page.getByRole('button', { name: /^Add ·/ }).click()
+  await toast.waitFor()
+  const good = await look()
+  assert.deepEqual(good.slice(0, 3), ['status', 'polite', 'success'])
+  await page.goto(`${base}#/cart`)
+  await page.route('**/api/cart/items/**', (route) => route.abort())
+  await page.getByRole('button', { name: /^One more/ }).first().click()
+  await toast.waitFor()
+  const bad = await look()
+  assert.deepEqual(bad.slice(0, 3), ['alert', 'assertive', 'error'])
+  assert.notEqual(bad[3], good[3])
+  assert.notEqual(bad[4], good[4])
+  await page.waitForTimeout(4600)
+  assert.equal(await toast.count(), 1, 'an error stays longer than four seconds')
+  await page.evaluate(() => localStorage.setItem('twiggy.session', 'tg_expired'))
+  await page.goto(`${base}#/orders`)
+  await page.getByRole('heading', { name: 'Welcome back' }).waitFor()
+  assert.equal(await toast.innerText(), 'Please sign in again.')
+  await page.context().close()
+})
+
+test('audit W1: sign-up steps change only the form; the table stays still and the bars fill', async () => {
+  const page = await openPage()
+  await page.locator('.welcome-table .bowl').first().waitFor()
+  await page.waitForTimeout(900)
+  await page.evaluate(() => {
+    const w = window as any
+    w.table = document.querySelector('.welcome-table'); w.changes = 0; w.bowls = 0
+    new MutationObserver((list) => { w.changes += list.length }).observe(w.table, { childList: true, subtree: true, attributes: true })
+    w.table.addEventListener('transitionrun', () => { w.bowls++ })
+  })
+  await page.getByRole('button', { name: 'Create an account' }).click()
+  assert.equal(await focused(page), 'Create your account')
+  await page.evaluate(() => { (window as any).bars = document.querySelector('.progress') })
+  await page.getByLabel('Your name').fill('Meera')
+  await page.getByLabel('Email').fill('steps@example.com')
+  await page.getByLabel('Password').fill('correct-horse-9')
+  const way = () => page.evaluate(() => document.querySelector('.welcome-form form')!.getAnimations().map((a) => (a.effect as KeyframeEffect).getKeyframes()[0]!['translate'])[0])
+  await page.getByRole('button', { name: 'Continue' }).click()
+  assert.equal(await way(), '8px')
+  await page.getByLabel('Vegetarian', { exact: true }).check()
+  await page.getByRole('button', { name: 'Back' }).click()
+  assert.equal(await way(), '-8px')
+  assert.equal(await focused(page), 'Create your account')
+  assert.equal(await page.getByLabel('Your name').inputValue(), 'Meera')
+  await page.getByRole('button', { name: 'Continue' }).click()
+  assert.equal(await page.locator('.progress .on').count(), 2)
+  assert.deepEqual(await page.evaluate(() => { const w = window as any; return [w.table.isConnected, w.changes, w.bowls, w.bars === document.querySelector('.progress')] }), [true, 0, 0, true])
+  await page.context().close()
+})
+
+test('audit E1: changing a filter keeps the list on the page until the new one is here, and the newest answer wins', async () => {
+  const page = await openPage(await newUser())
+  await page.waitForTimeout(500)
+  await watchMoves(page)
+  const gates: Array<() => void> = []
+  await page.route(/\/api\/restaurants\?.*limit=12/, async (route) => { await new Promise<void>((resolve) => gates.push(resolve)); await route.continue() })
+  const names = () => page.locator('.cards h3').allInnerTexts()
+  const state = () => page.evaluate(() => ({ busy: document.querySelector('[data-results]')!.getAttribute('aria-busy'), waits: document.querySelectorAll('[data-results] .skeleton').length, height: document.querySelector('.cards')!.getBoundingClientRect().height }))
+  const before = { names: await names(), ...(await state()) }
+  await page.evaluate(() => { (window as any).first = document.querySelector('.cards > li') })
+  await page.getByRole('button', { name: 'Rated 4.0+' }).click()
+  await page.waitForTimeout(350)
+  assert.deepEqual(await names(), before.names)
+  assert.deepEqual(await state(), { busy: 'true', waits: 0, height: before.height })
+  assert.ok(await page.evaluate(() => Number(getComputedStyle(document.querySelector('.cards')!).opacity)) < 0.6)
+  assert.equal(await page.getByRole('button', { name: 'Rated 4.0+' }).getAttribute('aria-pressed'), 'true', 'the choice shows at once')
+  // A second, newer question. Its answer comes first; the older one arrives afterwards and must not replace it.
+  await page.getByLabel('Search a dish or restaurant').fill('dosa')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(100)
+  assert.equal(gates.length, 2)
+  assert.equal(await page.getByRole('heading', { name: 'Results for “dosa”' }).count(), 0, 'the heading belongs to the list that is shown')
+  gates[1]!()
+  await page.getByRole('heading', { name: 'Results for “dosa”' }).waitFor()
+  const newest = await names()
+  gates[0]!()
+  await page.waitForTimeout(300)
+  assert.deepEqual(await names(), newest)
+  assert.equal((await state()).busy, 'false')
+  assert.match(await page.locator('[data-count]').innerText(), /^\d+ restaurants? found$/)
+  // Restaurants that were in both lists did not move; there is no cascade.
+  const kept = new Set(await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.cards > li')].map((li) => li.dataset['key'])))
+  const moved = (await moves(page)).filter((m) => m.on.startsWith('LI') && kept.has(m.key))
+  assert.ok(moved.every((m) => m.delay === 0))
+  await page.unroute(/\/api\/restaurants\?.*limit=12/)
+  await page.route(/\/api\/restaurants\?.*limit=12/, (route) => route.abort())
+  await page.getByRole('button', { name: 'Open now' }).click()
+  await page.locator('[data-results] .empty[role=alert]').waitFor()
+  await page.unroute(/\/api\/restaurants\?.*limit=12/)
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await page.locator('.cards .card').first().waitFor()
+  await page.context().close()
+})
+
+test('audit R1: opening a menu does not make the page jump, and a filter leaves the dishes that stay alone', async () => {
+  const token = await newUser()
+  for (const [width, height] of [[1360, 860], [390, 844]] as const) {
+    const page = await openPage(token, width, height)
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    await page.route(/\/api\/restaurants\/R058/, async (route) => { await held; await route.continue() })
+    await page.goto(`${base}#/restaurant/R058`)
+    await page.locator('.cards .skeleton').first().waitFor()
+    await watchMoves(page)
+    const box = (s: string) => page.evaluate((q) => { const b = document.querySelector(q)!.getBoundingClientRect(); return [b.left, b.top + scrollY, b.width, b.height].map(Math.round) as [number, number, number, number] }, s)
+    const waiting = await box('.cards .skeleton')
+    release()
+    await page.locator('.dish').first().waitFor()
+    await page.waitForTimeout(500)
+    const real = await box('.dish')
+    for (const [i, most] of [[0, 1], [2, 1], [3, 24]] as const) assert.ok(Math.abs(waiting[i] - real[i]) <= most, `at ${width}: ${waiting} became ${real}`)
+    assert.ok(Math.abs(waiting[1] - real[1]) <= 60, `top at ${width}: ${waiting} became ${real}`)
+    const first = (await moves(page)).filter((m) => m.on.startsWith('LI'))
+    assert.ok(first.length > 0 && Math.max(...first.map((m) => m.delay)) <= 150)
+    await page.getByRole('button', { name: 'Mild to medium' }).click()
+    const left = await page.locator('.dish').count()
+    assert.deepEqual((await moves(page)).filter((m) => m.on.startsWith('LI')), [], 'nothing that stays moves')
+    await page.getByRole('button', { name: 'Mild to medium' }).click()
+    const all = await page.locator('.dish').count(), back = (await moves(page)).filter((m) => m.on.startsWith('LI'))
+    assert.ok(all > left && back.length === Math.min(12, all - left) && back.every((m) => m.delay === 0), `${left} to ${all}, ${back.length} moved`)
+    await page.context().close()
+  }
+})
+
+test('audit R2: the dish dialog starts on the option to choose, is named, and its price follows the arrow keys', async () => {
+  const page = await openPage(await newUser(), 390, 844)
+  await page.goto(`${base}#/restaurant/R058`)
+  await page.locator('.dish', { hasText: /options/ }).first().getByRole('button').click()
+  const dialog = page.locator('dialog[open]')
+  await dialog.waitFor()
+  assert.equal(await page.evaluate(() => { const el = document.activeElement as HTMLInputElement; return el.name === 'option' && el.checked }), true)
+  assert.ok((await dialog.getAttribute('aria-labelledby')) && await page.getByRole('dialog', { name: await dialog.locator('h2').innerText() }).count() === 1)
+  assert.equal(await page.evaluate(() => document.getElementById(document.querySelector('.options')!.getAttribute('aria-describedby')!)!.hasAttribute('data-labels')), true)
+  await page.waitForTimeout(400)
+  assert.equal(await dialog.evaluate((el) => el.scrollTop), 0, 'the photo and name are still in view')
+  await watchMoves(page)
+  const add = dialog.getByRole('button', { name: /^Add ·/ }), before = await add.innerText()
+  await page.keyboard.press('ArrowDown')
+  assert.notEqual(await add.innerText(), before)
+  assert.equal((await moves(page)).filter((m) => /roll/.test(m.on)).length, 1)
+  await page.context().close()
+})
+
+test('audit C1 and C3: only a number that changed moves, in the direction it went, whoever changed it, and never fades', async () => {
+  const token = await newUser()
+  await fillCart(token, 3)
+  const page = await openPage(token)
+  await watchMoves(page)
+  await page.goto(`${base}#/cart`)
+  await page.locator('.line').first().waitFor()
+  await page.waitForTimeout(400)
+  const rolls = async () => (await moves(page)).filter((m) => /roll/.test(m.on))
+  assert.deepEqual(await rolls(), [], 'nothing moves when the cart opens')
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.roll')].flatMap((el) => el.getAnimations().length)).then((n) => n.filter(Boolean)), [])
+  await page.getByRole('button', { name: /^One more/ }).first().click()
+  await page.locator('.stepper', { hasText: '4' }).waitFor()
+  const up = await rolls()
+  assert.ok(up.some((m) => m.key === '4' && /0 35%/.test(m.frames)) && up.filter((m) => /0 3px/.test(m.frames)).length >= 3, JSON.stringify(up))
+  // Someone else takes two away.
+  const { items: [item] } = await api('/api/cart', token)
+  await api(`/api/cart/items/${item.dishId}`, token, 'PATCH', { quantity: 2 }).catch(() => {})
+  await page.locator('.stepper', { hasText: '2' }).waitFor()
+  const down = await rolls()
+  assert.ok(down.some((m) => m.key === '2' && /0 -35%/.test(m.frames)) && down.some((m) => /0 -3px/.test(m.frames)), JSON.stringify(down))
+  assert.ok([...up, ...down].every((m) => !/opacity/.test(m.frames)))
+  await page.context().close()
+})
+
+test('audit C2: a dish that leaves the cart fades out of reach, and the keyboard goes to the next one, then to the heading', async () => {
+  const token = await newUser()
+  const { items, restaurant } = await api('/api/restaurants/R058/menu', token)
+  for (const dish of items.slice(0, 3)) await api('/api/cart/items', token, 'POST', { restaurantId: restaurant.id, dishId: dish.id, quantity: 1 })
+  for (const calm of [false, true]) {
+    if (calm) for (const dish of items.slice(0, 3)) await api('/api/cart/items', token, 'POST', { restaurantId: restaurant.id, dishId: dish.id, quantity: 1 })
+    const page = await openPage(token)
+    await page.emulateMedia({ reducedMotion: calm ? 'reduce' : 'no-preference' })
+    await page.goto(`${base}#/cart`)
+    await page.locator('.line').nth(2).waitFor()
+    await page.waitForTimeout(300)
+    await watchMoves(page)
+    const rows = page.locator('.line[data-key]'), removes = page.locator('.line[data-key]').getByRole('button', { name: /^Remove / })
+    const labels = await removes.evaluateAll((all) => all.map((el) => el.getAttribute('aria-label')))
+    await removes.nth(1).focus()
+    await page.keyboard.press('Enter')
+    // The keyboard and a double press are safe at once, while the row is still fading.
+    await page.waitForFunction(() => document.querySelectorAll('.line[data-key]').length === 2)
+    const ghost = await page.evaluate(() => { const g = document.querySelector<HTMLElement>('.line:not([data-key])'); return g && [g.inert, g.getAttribute('aria-hidden')] })
+    assert.ok(calm ? ghost === null : ghost === null || (ghost[0] && ghost[1] === 'true'))
+    await page.waitForFunction((label) => document.activeElement?.getAttribute('aria-label') === label, labels[2])
+    const moved = await moves(page)
+    assert.equal(moved.some((m) => /LI.line/.test(m.on) && /translate/.test(m.frames)), !calm, JSON.stringify(moved))
+    assert.ok(moved.every((m) => !/height|margin|top/.test(m.frames)))
+    await page.waitForFunction(() => document.querySelectorAll('.line').length === 2)
+    // Down to nothing with the minus button: the last one left, then the empty page.
+    await page.getByRole('button', { name: /^One less/ }).nth(1).press('Enter')
+    await page.waitForFunction((label) => document.activeElement?.getAttribute('aria-label') === label, labels[0])
+    await page.keyboard.press('Enter')
+    await page.locator('.empty').waitFor()
+    assert.equal(await rows.count(), 0)
+    // The live stream reports the same change a moment later; that must not take the keyboard away again.
+    await page.waitForTimeout(300)
+    assert.equal(await focused(page), 'Nothing here yet')
+    assert.equal((await api('/api/cart', token)).items.length, 0)
+    await page.context().close()
+  }
+})
+
+test('audit K1: the price countdown warns in its last minute, and its end is announced and leads somewhere', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const page = await openPage(token)
+  let left = 600
+  await page.route(/\/api\/orders\/(preview|confirmations\/[^/]+)$/, async (route) => {
+    const response = await route.fetch(), body = await response.json()
+    await route.fulfill({ response, json: { ...body, expiresAt: new Date(Date.now() + left * 1000).toISOString() } })
+  })
+  await page.goto(`${base}#/review`)
+  await page.getByRole('timer').waitFor()
+  await page.waitForTimeout(1200)
+  assert.equal(await page.locator('.last-call').count(), 0)
+  assert.equal(await page.locator('[data-hold-news]').innerText(), '')
+  left = 5
+  await page.reload()
+  await page.locator('.last-call').waitFor()
+  await page.waitForFunction(() => /one more minute/.test(document.querySelector('[data-hold-news]')?.textContent ?? ''))
+  await page.getByRole('heading', { name: 'This needs a fresh look' }).waitFor()
+  assert.equal(await focused(page), 'This needs a fresh look')
+  assert.match(await page.evaluate(() => document.getElementById(document.activeElement!.getAttribute('aria-describedby')!)!.textContent!), /expired/)
+  assert.equal((await api('/api/orders', token)).orders.length, 0)
+  await page.context().close()
+})
+
+test('audit O1 and O2: bowls are served one after another, and an order that ends moves to Earlier by itself', async () => {
+  const token = await newUser()
+  const place = async () => {
+    await fillCart(token, 1)
+    const preview = await api('/api/orders/preview', token, 'POST')
+    await api(`/api/orders/confirmations/${preview.confirmationId}/approve`, token, 'POST', { kind: 'NORMAL', snapshotHash: preview.snapshotHash })
+    return (await api('/api/orders', token, 'POST', { confirmationId: preview.confirmationId })).order.id as string
+  }
+  const [first, second, third] = [await place(), await place(), await place()]
+  for (let i = 0; i < 4; i++) await simulateAdvanceOrder(connection.db, first)
+  for (let i = 0; i < 3; i++) await simulateAdvanceOrder(connection.db, second)
+  const page = await openPage(token)
+  await page.goto(`${base}#/orders/${third}`)
+  await page.locator('.timeline').waitFor()
+  await page.waitForTimeout(300)
+  const runs = page.evaluate(() => new Promise<Array<[string, number]>>((resolve) => {
+    const seen: Array<[string, number]> = []
+    document.querySelector('.track-hero')!.addEventListener('transitionrun', (event) => { const e = event as TransitionEvent, img = e.target as Element; if (e.propertyName === 'translate') { if (!seen.length) setTimeout(() => resolve(seen), 300); seen.push([img.parentElement!.className, parseFloat(getComputedStyle(img).transitionDelay)]) } })
+  }))
+  await simulateAdvanceOrder(connection.db, third)
+  const served = await runs
+  assert.equal(served.length, 2, JSON.stringify(served))
+  assert.equal(new Set(served.map(([, delay]) => delay)).size, 2, 'not both at once')
+  await page.goto(`${base}#/orders`)
+  await page.locator('.rows li').nth(2).waitFor()
+  await page.waitForTimeout(400)
+  await watchMoves(page)
+  await simulateAdvanceOrder(connection.db, second)
+  await page.waitForFunction(() => document.querySelectorAll('.order-card').length === 1)
+  assert.deepEqual((await moves(page)).filter((m) => m.on.startsWith('LI')).map((m) => m.key), [second])
+  // The last one leaves "On the go": the rows under Earlier stay where they are.
+  for (let i = 0; i < 3; i++) await simulateAdvanceOrder(connection.db, third)
+  await page.waitForFunction(() => document.querySelectorAll('.order-card').length === 0)
+  assert.deepEqual((await moves(page)).filter((m) => m.on.startsWith('LI')).map((m) => m.key), [third])
+  await page.context().close()
+})
+
+test('audit G1: a reply being written shows that it goes on, and only its own turn is drawn', async () => {
+  const page = await openPage(await newUser(), 390, 844)
+  await page.goto(`${base}#/genie`)
+  const say = async (text: string) => { await page.getByLabel('Message Genie').fill(text); await page.keyboard.press('Enter') }
+  script = () => ({ text: 'First **answer**.' })
+  await say('one')
+  await page.getByText('answer', { exact: true }).waitFor()
+  await page.waitForFunction(() => !document.querySelector('[data-send][data-busy]'))
+  assert.equal(await page.locator('.caret').count(), 0)
+  // Every piece of markup made while the second reply arrives, to see how much of the chat it covers.
+  await page.evaluate(() => {
+    const w = window as any, real = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML')!
+    w.made = []
+    Object.defineProperty(HTMLTemplateElement.prototype, 'innerHTML', { ...real, set(value) { w.made.push(value); real.set!.call(this, value) } })
+  })
+  // The server checks a reply before it sends any of it, so a pause halfway has to be made here.
+  await page.evaluate(() => {
+    const w = window as any, real = window.fetch
+    window.fetch = (async (input: any, options: any) => {
+      if (options?.method !== 'POST' || !String(input).includes('/genie')) return real(input, options)
+      return new Response(new ReadableStream({ start(c) { w.push = (event: any) => c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)); w.end = () => c.close() } }), { headers: { 'content-type': 'text/event-stream' } })
+    }) as any
+  })
+  const push = (event: unknown) => page.evaluate((e) => (window as any).push(e), event)
+  await say('two')
+  await page.waitForFunction(() => (window as any).push)
+  for (const text of ['Half ', 'of a ', '**bold']) { await push({ type: 'delta', text }); await page.waitForTimeout(60) }
+  await page.getByText('Half of a').waitFor()
+  assert.equal(await page.locator('.caret').count(), 1)
+  assert.equal(await page.locator('.turn').last().locator('.caret').count(), 1)
+  assert.equal(await page.locator('.dots').count(), 0)
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.caret')!).opacity === '1')
+  const made: string[] = await page.evaluate(() => (window as any).made.filter((m: string) => m.includes('Half')))
+  assert.ok(made.length > 0 && made.every((m) => !m.includes('First')), 'the finished turn is not drawn again for each word')
+  await push({ type: 'done', reply: 'A whole **reply**.', toolCalls: [], preview: null, cart: null })
+  await page.evaluate(() => (window as any).end())
+  await page.getByText('reply', { exact: true }).waitFor()
+  await page.waitForFunction(() => !document.querySelector('.caret') && !document.querySelector('[data-send][data-busy]'))
+  assert.equal(await page.locator('.turn').last().locator('.reply p').innerText(), 'A whole reply.')
+  await page.context().close()
+})
+
+test('audit G2: on a phone the list of earlier chats stays open when a reply ends, and closes on Escape or a press outside', async () => {
+  const page = await openPage(await newUser(), 390, 844)
+  await page.goto(`${base}#/genie`)
+  const say = async (text: string) => { await page.getByLabel('Message Genie').fill(text); await page.keyboard.press('Enter') }
+  script = () => ({ text: 'Noted.' })
+  await say('the first chat')
+  const list = page.locator('.earlier ul'), button = page.locator('.earlier summary')
+  await button.waitFor()
+  assert.equal(await list.isVisible(), false)
+  let finish = () => {}
+  const held = new Promise<void>((resolve) => { finish = resolve })
+  script = async () => { await held; return { text: 'And this too.' } }
+  await say('a second message')
+  await button.click()
+  await list.waitFor()
+  const refreshed = page.waitForResponse((r) => r.url().endsWith('/api/genie/conversations'))
+  finish()
+  await refreshed
+  await page.waitForTimeout(200)
+  assert.equal(await list.isVisible(), true, 'still open after the reply')
+  await page.keyboard.press('Escape')
+  assert.equal(await list.isVisible(), false)
+  assert.equal(await focused(page), 'Earlier')
+  await button.click()
+  await page.locator('.log').click({ position: { x: 20, y: 300 } })
+  assert.equal(await list.isVisible(), false)
+  await page.getByRole('button', { name: 'New chat' }).click()
+  await page.locator('.intro').waitFor()
+  await page.context().close()
+})
+
+test('audit A1: saving the account keeps the keyboard on the button, says Saved there, and keeps what is still being typed', async () => {
+  const token = await newUser()
+  const page = await openPage(token)
+  await page.context().grantPermissions(['geolocation'])
+  await page.context().setGeolocation({ latitude: 17.4, longitude: 78.47 })
+  await page.goto(`${base}#/account`)
+  const address = page.getByLabel('Delivery address'), save = page.locator('[data-save]')
+  await address.fill('Flat 9, Lake View')
+  await page.evaluate(() => { (window as any).form = document.querySelector('form') })
+  await page.getByRole('button', { name: 'Use my location' }).press('Enter')
+  await page.getByRole('button', { name: 'Stop using my location' }).waitFor()
+  assert.equal(await address.inputValue(), 'Flat 9, Lake View', 'typed but not saved yet')
+  assert.equal(await focused(page), 'Stop using my location')
+  await save.press('Enter')
+  await page.getByRole('button', { name: 'Saved' }).waitFor()
+  assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute('data-save')), true)
+  assert.equal(await page.locator('[data-news]').innerText(), 'Your changes are saved')
+  assert.equal(await page.locator('#toast.show').count(), 0, 'said once, in one place')
+  assert.equal((await api('/api/me', token)).profile.deliveryAddress, 'Flat 9, Lake View')
+  await page.getByRole('button', { name: 'Save changes' }).waitFor()
+  assert.equal(await page.evaluate(() => (window as any).form.isConnected && document.activeElement?.hasAttribute('data-save')), true)
+  await page.route('**/api/me', (route) => (route.request().method() === 'GET' ? route.continue() : route.abort()))
+  await save.click()
+  await page.waitForFunction(() => document.querySelector('.form-error')?.textContent)
+  assert.equal(await page.getByRole('button', { name: 'Saved' }).count(), 0)
+  await page.context().close()
+})
+
+test('audit M1 and reduced motion: a finger gets an answer, and with less motion nothing new travels', async () => {
+  const token = await newUser()
+  await fillCart(token, 2)
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  await context.addInitScript('globalThis.__name = (value) => value')
+  const page = await context.newPage()
+  page.setDefaultTimeout(10_000)
+  await page.goto(base)
+  await page.evaluate((value) => localStorage.setItem('twiggy.session', value), token)
+  await page.reload()
+  await page.locator('a.card').first().waitFor()
+  const client = await context.newCDPSession(page)
+  await client.send('DOM.enable'); await client.send('CSS.enable')
+  const { root } = await client.send('DOM.getDocument')
+  const pressed = async (selector: string) => {
+    const { nodeId } = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector })
+    await client.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['active'] })
+    await page.waitForTimeout(250)
+    const style = await page.evaluate((s) => { const c = getComputedStyle(document.querySelector(s)!); return [c.scale, c.opacity] }, selector)
+    await client.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] })
+    return style
+  }
+  assert.equal((await pressed('a.card'))[0], '0.992')
+  assert.equal((await pressed('.tabbar a'))[1], '0.7')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal((await pressed('a.card'))[0], 'none')
+  await watchMoves(page)
+  await page.getByRole('button', { name: 'Open now' }).click()
+  await page.waitForFunction(() => document.querySelector('[data-results]')?.getAttribute('aria-busy') === 'false')
+  await page.goto(`${base}#/restaurant/R058`)
+  await page.locator('.dish').first().waitFor()
+  await page.goto(`${base}#/cart`)
+  await page.getByRole('button', { name: /^One more/ }).first().click()
+  await page.locator('.stepper', { hasText: '3' }).waitFor()
+  assert.deepEqual(await moves(page), [])
+  await context.close()
+})
+
+test('audit: an older cart that arrives late on the live stream never undoes a press, and a newer one still shows', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const page = await openPage(token)
+  await page.addInitScript(() => {
+    const w = window as any, real = window.fetch
+    window.fetch = (async (input: any, options: any) => String(input).includes('/api/events')
+      ? new Response(new ReadableStream({ start(c) { w.push = (event: any) => c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)) } }), { headers: { 'content-type': 'text/event-stream' } })
+      : real(input, options)) as any
+  })
+  await page.goto(`${base}#/cart`)
+  await page.reload()
+  const more = page.getByRole('button', { name: /^One more/ }).first(), shows = (n: number) => page.waitForFunction((x) => document.querySelector('.stepper .num')?.textContent === String(x), n)
+  const push = (cart: unknown) => page.evaluate((c) => (window as any).push({ type: 'cart', cart: c, group: null }), cart)
+  await more.click()
+  await shows(2)
+  const older = await api('/api/cart', token)
+  await more.click()
+  await shows(3)
+  await push(older)
+  await page.waitForTimeout(150)
+  assert.equal(await page.locator('.stepper .num').first().innerText(), '3')
+  await more.click()
+  await shows(4)
+  assert.equal((await api('/api/cart', token)).items[0].quantity, 4, 'no press is lost')
+  // A friend's change is newer, so it shows.
+  await api(`/api/cart/items/${older.items[0].dishId}`, token, 'PATCH', { quantity: 2 })
+  await push(await api('/api/cart', token))
+  await shows(2)
   await page.context().close()
 })
 

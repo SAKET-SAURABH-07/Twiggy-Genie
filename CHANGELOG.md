@@ -1,5 +1,48 @@
 # Changelog
 
+## Interaction audit (25 December 2026)
+
+Only `src/web` and its tests changed: no API, database, MCP or safety rule.
+
+### Changed
+- **Explore keeps the list on the page, dimmed, while a new one loads.** Placeholders are only for a page with nothing yet.
+- **Placeholders have the size of what replaces them**, so opening a menu no longer makes the page jump.
+- **Messages say what kind they are** by icon, colour and role. Errors are read out at once and stay for eight seconds.
+- **The price countdown warns in its last minute.** When it ends, the keyboard moves to the way forward.
+- Changed prices and totals move briefly in the direction they went. They are never hidden.
+- A dish that leaves the cart fades, and the rows under it close the gap.
+- Sign-up steps change only the form. New cards, dishes and orders settle in once; what was already there keeps still.
+- Saving the account says "Saved" on the button itself.
+- Links and tabs answer a finger, and rows that scroll sideways come to rest at the edge of the page.
+- Only the reply being written is redrawn, however long the chat is.
+
+### Fixed
+- "Please sign in again", and the reason a price could not be checked again, were hidden by the page change that followed them.
+- Using or removing a location threw away account changes that were not saved yet.
+- The keyboard lost its place after removing a dish, clearing the cart, saving the account, or going back a sign-up step.
+- The dish dialog opened with the keyboard on Close; it now starts on the chosen option.
+- On a phone, the list of earlier chats closed by itself when a reply ended.
+- Coming back from Account, the tab marker slid across from the wrong tab.
+- A friend's decrease in a group order looked like an increase.
+- An older copy of the cart, arriving late on the live stream, could undo a press of + or − so that the next press counted from the wrong number.
+
+## Dark theme and smoother motion (25 December 2026)
+
+Only `src/web` and its tests changed: no API, database, MCP or safety rule.
+
+### Changed
+- **One dark theme on every screen**: charcoal surfaces, green for going ahead, yellow for prices and choices made, red only for taking something away. The colours are the tokens at the top of `src/web/styles/base.css`.
+- **Less movement**: tabs change with a short fade, only opening a menu on a computer carries its photo across, and nothing keeps moving on a screen at rest. Scroll reveals, lifting cards and the turning thali are gone.
+- With "reduce motion" on, things still fade, but nothing travels, turns or grows.
+
+### Fixed
+- Pressing + or − quickly made the number and the total flash to nothing.
+- A slow answer about the cart could undo a press of + or − made after it was asked for.
+- Choosing a diet or an allergen pushed its neighbours along.
+- On a phone, the order page jumped when the status changed.
+- Hover styles stuck after a tap on a touch screen.
+- At 320 pixels, the checkout steps broke in the middle of a word and the search hint was cut off.
+
 ## New interface (25 December 2026)
 
 Only `src/web` and its tests changed: no API, database, MCP or safety rule.

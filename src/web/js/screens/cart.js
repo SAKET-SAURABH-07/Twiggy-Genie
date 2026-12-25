@@ -1,8 +1,9 @@
 import { backend } from '../api.js'
 import { changeQuantity, stepQuantity } from '../cart-actions.js'
-import { cartBill, checkoutSteps, emptyState, errorState, foodMark, icons, stepper, uncheckedNote } from '../components.js'
-import { busy, html, onActions, openDialog, patch, toast } from '../dom.js'
+import { cartBill, checkoutSteps, emptyState, errorState, foodMark, icons, price, stepper, uncheckedNote } from '../components.js'
+import { busy, focusHeading, html, onActions, openDialog, patch, toast } from '../dom.js'
 import { dishParts, misfitText, openText, rupees, spice } from '../format.js'
+import { fadeAway, glide } from '../motion.js'
 import { dishPhoto } from '../photos.js'
 import { refreshCart, setCart, setGroup, store, subscribe, tabMemory } from '../store.js'
 
@@ -27,13 +28,23 @@ export function cart(root) {
       <div class="actions"><button class="btn secondary" data-action="group-share">${navigator.share ? 'Share link' : 'Copy link'}</button><button class="link quiet" data-action="group-stop">Stop sharing</button></div></section>`
   }
 
-  /** Updated in place, so a late answer never takes away a note being typed. */
+  /** When a dish leaves, whoever took it out, its row fades and the rows under it close the gap. */
   function draw() {
+    const kept = new Set(store.cart?.items.map((item) => item.dishId))
+    const gone = [...root.querySelectorAll('.lines > .line[data-key]')].filter((row) => !kept.has(row.dataset.key))
+      .map((row) => [row, { top: row.offsetTop, left: row.offsetLeft, width: row.offsetWidth }])
+    if (gone.length === 0) return drawPage()
+    glide(() => root.querySelectorAll('.lines > .line, .lines ~ *'), drawPage)
+    const list = root.querySelector('.lines')
+    if (list) gone.forEach(([row, place]) => fadeAway(row, list, place))
+  }
+  /** Updated in place, so a late answer never takes away a note being typed. */
+  function drawPage() {
     const data = store.cart
     if (error) return patch(root, html`<div class="page"><h1>Your cart</h1>${errorState(error)}</div>`)
     if (!data?.items.length) {
       return patch(root, html`<div class="page" data-key="empty"><h1 class="sr">Your cart</h1>${emptyState('Nothing here yet', 'Browse restaurants, or tell Genie what you feel like.',
-        html`<a class="btn" href="#/explore">Explore restaurants</a><a class="btn secondary" href="#/genie">Ask Genie</a>`)}</div>`)
+        html`<a class="btn" href="#/explore">Explore restaurants</a><a class="btn accent" href="#/genie">Ask Genie</a>`)}</div>`)
     }
     const problems = data.items.filter((item) => !item.eligible)
     const canReview = problems.length === 0 && data.restaurantOrderable
@@ -52,7 +63,7 @@ export function cart(root) {
           ${addedBy(item.dishId)}
           ${!item.eligible && html`<p class="warn-text">${misfitText(item, profile)}</p>`}
           <button class="link quiet" data-action="remove" data-id="${item.dishId}" aria-label="Remove ${dish}">Remove</button></div>
-          ${stepper(item.quantity, dish, item.dishId)}<span class="num line-total"><b data-key="${item.lineTotalPaise}">${rupees(item.lineTotalPaise)}</b></span></li>`
+          ${stepper(item.quantity, dish, item.dishId)}<span class="num line-total"><b>${price(item.lineTotalPaise)}</b></span></li>`
       })}</ul>
       <label class="field"><span>Note for delivery (optional)</span><input data-note maxlength="500" placeholder="Gate code, landmark or where to leave it" value="${tabMemory.get('note')}"></label>
       <button class="link quiet" data-action="clear">Clear cart</button>
@@ -67,11 +78,22 @@ export function cart(root) {
     try { await refreshCart() } catch (failure) { error = failure }
     if (root.isConnected) draw()
   }
+  const place = (id) => [...root.querySelectorAll('.lines [data-action=remove]')].findIndex((el) => el.dataset.id === id)
+  /** After a dish has left, the keyboard goes to the dish that took its place, else the last one, else the page's heading. */
+  function focusAfter(at) {
+    const left = root.querySelectorAll('.lines > .line[data-key] [data-action=remove]')
+    const next = left[Math.min(at, left.length - 1)]
+    if (next) next.focus({ preventScroll: true })
+    else focusHeading(root.querySelector('.empty h2'))
+  }
   const step = async (el, change) => {
     const { action, id } = el.dataset
+    const at = place(id)
     await stepQuantity(el, change)
     draw()
-    root.querySelector(`[data-action="${action}"][data-id="${id}"]`)?.focus()
+    const same = root.querySelector(`.line[data-key] [data-action="${action}"][data-id="${id}"]`)
+    if (same) same.focus()
+    else focusAfter(at)
   }
   draw()
   load()
@@ -81,32 +103,42 @@ export function cart(root) {
   const stopFollowing = subscribe(() => { if (root.isConnected && store.user) draw() })
   const off = onActions(root, {
     'group-start': (el) => busy(el, 'Creating…', async () => {
-      try { setGroup((await backend.startGroup()).group) } catch (failure) { toast(failure.message) }
+      try { setGroup((await backend.startGroup()).group) } catch (failure) { toast(failure.message, 'error') }
     }),
     'group-share': async () => {
       const text = `Add what you want to our ${store.cart.restaurant.name} order`
       if (navigator.share) return navigator.share({ title: 'Twiggy Genie group order', text, url: groupLink() }).catch(() => {})
-      await navigator.clipboard.writeText(groupLink()).then(() => toast('Link copied. Send it to your friends.'), () => root.querySelector('[data-link]').select())
+      await navigator.clipboard.writeText(groupLink()).then(() => toast('Link copied. Send it to your friends.', 'success'), () => root.querySelector('[data-link]').select())
     },
     'group-stop': async () => {
-      try { await backend.closeGroup(); setGroup(null) } catch (failure) { toast(failure.message) }
+      try { await backend.closeGroup(); setGroup(null) } catch (failure) { toast(failure.message, 'error') }
     },
     retry: load,
     less: (el) => step(el, -1),
     more: (el) => step(el, 1),
-    remove: async (el) => { await changeQuantity(el.dataset.id, 0); draw() },
+    remove: async (el) => {
+      const { id } = el.dataset
+      const at = place(id)
+      // One press is enough: a second one would ask to remove a dish that has gone.
+      el.disabled = true
+      await changeQuantity(id, 0)
+      draw()
+      const still = root.querySelector(`.line[data-key] [data-action=remove][data-id="${id}"]`)
+      if (still) still.focus({ preventScroll: true })
+      else focusAfter(at)
+    },
     clear: async () => {
       const choice = await openDialog(html`<h2>Clear your cart?</h2><p>This removes every dish.</p><div class="dialog-actions">
-        <button class="btn" data-action="close" data-value="yes">Clear cart</button><button class="btn secondary" data-action="close">Keep it</button></div>`)
+        <button class="btn danger" data-action="close" data-value="yes">Clear cart</button><button class="btn secondary" data-action="close">Keep it</button></div>`)
       if (choice !== 'yes') return
-      try { setCart(await backend.clearCart()); draw() } catch (failure) { toast(failure.message) }
+      try { setCart(await backend.clearCart()); draw(); focusAfter(0) } catch (failure) { toast(failure.message, 'error') }
     },
     review: (el) => busy(el, 'Checking prices…', async () => {
       try {
         const preview = await backend.preview()
         location.hash = `#/review/${preview.confirmationId}`
       } catch (failure) {
-        toast(failure.message)
+        toast(failure.message, 'error')
         await load()
       }
     }),

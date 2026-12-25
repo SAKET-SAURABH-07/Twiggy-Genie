@@ -1,8 +1,9 @@
 import { backend } from '../api.js'
 import { addDish } from '../cart-actions.js'
-import { cartBill, errorState, foodMark, icons, rating, skeletons, stepper, uncheckedNote } from '../components.js'
-import { busy, html, onActions, openDialog, patch } from '../dom.js'
+import { cartBill, errorState, foodMark, icons, price, rating, skeletons, stepper, uncheckedNote } from '../components.js'
+import { busy, html, onActions, openDialog, patch, within } from '../dom.js'
 import { allergenText, dishParts, openText, optionLabels, plural, rupees, spice } from '../format.js'
+import { settle } from '../motion.js'
 import { dishPhoto, photo, restaurantPhotoName } from '../photos.js'
 import { cartCount, lastPlace, store, subscribe } from '../store.js'
 
@@ -26,6 +27,7 @@ function groupDishes(items) {
 export function restaurant(root, { id }) {
   let menu = null
   let error = null
+  let listed = false
   const filter = { veg: false, mild: false, cheap: false }
 
   function visible() {
@@ -38,7 +40,7 @@ export function restaurant(root, { id }) {
   }
   const heat = (options) => html`<span class="heat" aria-hidden="true">${[1, 2, 3, 4, 5].map((n) => html`<i class="${n <= Math.max(...options.map((o) => o.spiceLevel)) && 'on'}"></i>`)}</span>`
   const inCart = (dish) => (store.cart?.restaurant?.id === id ? store.cart.items : []).reduce((n, i) => n + (dishParts(i.name).dish === dish ? i.quantity : 0), 0)
-  const head = (r, picture, facts) => html`<section class="place night">${photo(picture, 'place-photo', { eager: true })}<div class="place-text">
+  const head = (r, picture, facts) => html`<section class="place band">${photo(picture, 'place-photo', { eager: true })}<div class="place-text">
       <a class="crumb" href="#/explore">${icons.back}Explore</a><h1>${r.name}</h1><ul class="facts">${facts}</ul></div></section>`
   const sideCart = () => {
     const cart = store.cart
@@ -51,8 +53,8 @@ export function restaurant(root, { id }) {
     if (!menu) {
       // The card that was just opened already said this much.
       const known = lastPlace.id === id && lastPlace
-      return patch(root, html`${known ? head(known, known.photo, html`<li>${known.cuisine}</li><li>${openText(known)}</li>`) : html`<section class="place night"><div class="place-text"><h1 class="sr">Opening the menu</h1></div></section>`}
-        <div class="page">${skeletons(6, 'cards two')}</div>`)
+      return patch(root, html`${known ? head(known, known.photo, html`<li>${known.cuisine}</li><li>${openText(known)}</li>`) : html`<section class="place band"><div class="place-text"><h1 class="sr">Opening the menu</h1></div></section>`}
+        <div class="page with-side"><div><div class="toolbar"><h2>Menu</h2></div>${skeletons(6, 'cards two')}</div><aside class="side" data-side>${sideCart()}</aside></div>`)
     }
     const r = menu.restaurant
     const groups = groupDishes(visible())
@@ -61,7 +63,7 @@ export function restaurant(root, { id }) {
     const elsewhere = r.city !== store.user.profile.city
     const canOrder = r.isOrderable && !elsewhere
     const picture = lastPlace.id === id ? lastPlace.photo : restaurantPhotoName({ ...r, matchingDishes: menu.items })
-    patch(root, html`
+    const fresh = patch(root, html`
       ${head(r, picture, html`<li>${rating(r.rating)}</li>${!elsewhere && r.estimatedEtaMinutes && html`<li>${icons.clock}From about ${r.estimatedEtaMinutes} min</li>`}<li>${r.cuisine}</li><li>${'₹'.repeat(r.priceBand)}</li><li>${openText(r)}</li>`)}
       <div class="page with-side"><div>
         ${elsewhere && html`<p class="note warn" data-key="elsewhere">${r.name} is in ${r.city} and can’t deliver to you in ${store.user.profile.city}.</p>`}
@@ -72,7 +74,7 @@ export function restaurant(root, { id }) {
           ? html`<div class="empty"><h2>No dishes to show</h2><p>${menu.items.length ? 'Nothing matches these filters.' : 'Nothing on this menu fits your saved preferences and what you told Genie.'}</p>${menu.items.length > 0 && html`<button class="btn secondary" data-action="clear">Clear filters</button>`}</div>`
           : html`<ul class="cards two">${groups.map((g) => {
             const added = inCart(g.dish)
-            return html`<li data-key="${g.dish}" data-reveal><article class="card dish"><div class="dish-text">${foodMark(g.options[0].vegType)}
+            return html`<li data-key="${g.dish}"><article class="card dish"><div class="dish-text">${foodMark(g.options[0].vegType)}
               <h3>${g.dish}</h3><p class="muted small">${heat(g.options)}${range(g.options)}</p>
               ${added > 0 && html`<span class="in-cart" data-key="${added}">${icons.check}${added} in your cart</span>`}
               <p class="price"><b class="num">${g.options.length > 1 && 'from '}${rupees(g.options[0].pricePaise)}</b>${g.options.length > 1 && html`<span class="muted small"> · ${plural(g.options.length, 'option')}</span>`}</p></div>
@@ -80,7 +82,12 @@ export function restaurant(root, { id }) {
           })}</ul>`}
         ${menu.hiddenByPreferences > 0 && html`<p class="muted note" data-key="hidden">${plural(menu.hiddenByPreferences, 'dish', 'dishes')} on this menu ${menu.hiddenByPreferences === 1 ? 'is' : 'are'} left out because of your saved preferences or what you told Genie. <a href="#/account">See saved preferences</a></p>`}
       </div><aside class="side" data-side>${sideCart()}</aside></div>
-      ${count > 0 && html`<a class="cart-bar" href="#/cart"><span><b>${plural(count, 'item')} · ${rupees(store.cart.totalPaise)}</b><small>${store.cart.restaurant?.name}</small></span><b>View cart${icons.next}</b></a>`}`)
+      ${count > 0 && html`<a class="cart-bar" href="#/cart"><span><b>${plural(count, 'item')} · ${price(store.cart.totalPaise)}</b><small>${store.cart.restaurant?.name}</small></span><b>View cart${icons.next}</b></a>`}`)
+    // The menu arrives once. After that only dishes a filter brings back settle in; the others keep still.
+    const dishes = within(fresh, '.cards.two > li').slice(0, 12)
+    if (dishes.length === 0) return
+    settle(dishes, listed ? { time: 140 } : { rise: 6, time: 200, step: 30 })
+    listed = true
   }
 
   async function choose(dish) {
@@ -90,11 +97,11 @@ export function restaurant(root, { id }) {
     const names = optionLabels(group.options)
     // A missing label proves nothing, so this never says that a dish is safe or suits someone.
     const labels = () => `${allergenText(chosen.allergens)}. For an allergy, ask the restaurant about traces.`
-    const actions = () => html`${stepper(quantity, dish)}<button class="btn grow" data-action="add">Add · ${rupees(chosen.pricePaise * quantity)}</button>`
+    const actions = () => html`${stepper(quantity, dish)}<button class="btn grow" data-action="add"><span>Add · ${price(chosen.pricePaise * quantity)}</span></button>`
     const body = () => html`<div class="chooser-photo">${dishPhoto(chosen.name, { small: false })}<button class="icon-btn" data-action="close" aria-label="Close">${icons.close}</button></div><div class="chooser">
       <h2>${foodMark(chosen.vegType)}<span>${dish}</span></h2>
-      <p class="muted" data-labels>${labels()}</p>
-      <fieldset class="options"><legend class="sr">Choose an option</legend>${group.options.map((o, i) => html`<label class="option"><input type="radio" name="option" value="${o.id}" ${o.id === chosen.id && html`checked`}>
+      <p class="muted" id="dish-labels" aria-live="polite" data-labels>${labels()}</p>
+      <fieldset class="options" aria-describedby="dish-labels"><legend class="sr">Choose an option</legend>${group.options.map((o, i) => html`<label class="option"><input type="radio" name="option" value="${o.id}" ${o.id === chosen.id && html`checked autofocus`}>
         <span class="grow"><b>${names[i]}</b><small>${spice(o.spiceLevel)} · about ${o.etaMinutes} min · ★ ${o.rating}</small></span><span class="num">${rupees(o.pricePaise)}</span></label>`)}</fieldset>
       <div class="chooser-actions">${actions()}</div></div>`
     const refresh = (dialog) => {

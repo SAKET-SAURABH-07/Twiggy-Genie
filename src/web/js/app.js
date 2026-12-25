@@ -1,6 +1,6 @@
 // Starts the app: finds out who is signed in, draws the frame, and shows the screen for the address (#/…).
 import { backend, getToken, whenSignedOut } from './api.js'
-import { html, onActions, paint, patch, toast } from './dom.js'
+import { hideToast, html, onActions, paint, patch, toast, toastOnArrival } from './dom.js'
 import { flame, icons, thali } from './components.js'
 import { STATUS } from './format.js'
 import { onOrderUpdate, startLive, stopLive } from './live.js'
@@ -42,22 +42,26 @@ function parseAddress() {
   return { name: SCREENS[name] ? name : 'explore', id: id || null, query: new URLSearchParams(query) }
 }
 
+/** The tab before this one. From a page without a tab, the marker appears under the new tab instead of sliding to it. */
+let tabNow = -1
+let tabBefore = -1
 function drawFrame() {
   const user = store.user
   const active = TAB_OF[current] ?? current
   const count = cartCount()
   document.body.classList.toggle('signed-in', Boolean(user))
   const at = TABS.findIndex((tab) => tab.route === active)
+  if (at !== tabNow) { tabBefore = tabNow; tabNow = at }
   const link = (tab, label) => html`<a href="#/${tab.route}" ${tab.route === active && html`aria-current="page"`}>${tab.icon}<span>${label}</span>${
     tab.route === 'cart' && count > 0 && html`<b class="count num" data-key="${count}" aria-label="${count} in cart">${count}</b>`}</a>`
   // Updated in place, so the marker can slide from one tab to the next.
-  patch(header, html`<div class="header night">
+  patch(header, html`<div class="header band">
     <a class="logo" href="#/${user ? 'explore' : 'welcome'}">${flame()}<span>Twiggy Genie</span></a>
-    ${user && html`<nav class="tabs" aria-label="Main" data-at="${at}">${TABS.map((tab) => link(tab, tab.label))}</nav>
+    ${user && html`<nav class="tabs" aria-label="Main" data-at="${at}" data-from="${tabBefore}">${TABS.map((tab) => link(tab, tab.label))}</nav>
       <a class="where" href="#/account">${icons.pin}<span><small>Delivering to</small><span class="clip">${user.profile.deliveryAddress}, ${user.profile.city}</span></span></a>
       <a class="avatar" href="#/account" aria-label="Your account">${user.profile.name.trim()[0]?.toUpperCase()}</a>`}
   </div>`)
-  tabbar.dataset.at = at
+  Object.assign(tabbar.dataset, { at, from: tabBefore })
   patch(tabbar, user ? TABS.map((tab) => link(tab, tab.short ?? tab.label)) : '')
 }
 
@@ -123,7 +127,8 @@ async function start() {
   }
   whenSignedOut(() => {
     setUser(null)
-    toast('Please sign in again.')
+    if (PUBLIC.has(current)) toast('Please sign in again.')
+    else toastOnArrival('Please sign in again.')
     show()
   })
   subscribe(drawFrame)
@@ -131,8 +136,10 @@ async function start() {
   followUser()
   window.addEventListener('hashchange', () => {
     // At once, not inside the cross-fade: a message meant for the next page may already be on its way.
-    document.getElementById('toast').classList.remove('show')
-    transition(show)
+    hideToast()
+    // Only opening a menu carries a photo across. Tabs are pressed all day, so they just change.
+    if (parseAddress().name === 'restaurant') transition(show)
+    else show()
   })
   document.querySelector('[data-skip]').addEventListener('click', (event) => {
     event.preventDefault()

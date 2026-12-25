@@ -1,12 +1,12 @@
 import { backend } from '../api.js'
 import { addDish, stepQuantity } from '../cart-actions.js'
-import { cartBill, flame, foodMark, icons, orderBars, previewBill, stepper, thali } from '../components.js'
-import { busy, html, onActions, paint, patch, toast } from '../dom.js'
+import { cartBill, flame, foodMark, icons, orderBars, previewBill, price, stepper, thali } from '../components.js'
+import { busy, html, onActions, paint, patch, toast, within } from '../dom.js'
 import { DIET_SHORT, dishParts, orderNumber, plural, rupees, spice, STATUS, time, when } from '../format.js'
 import { offeredDishes } from '../genie-options.js'
 import { streamTurn } from '../genie-stream.js'
 import { starters } from '../ideas.js'
-import { calm } from '../motion.js'
+import { calm, settle } from '../motion.js'
 import { dishPhoto } from '../photos.js'
 import { onOrderUpdate, onReconnect } from '../live.js'
 import { listen, speak, stopSpeaking, voiceSupport } from '../voice.js'
@@ -65,7 +65,7 @@ function describe({ name, arguments: args = {}, ok, summary = '' }) {
 const showsToolNames = () => { try { return localStorage.getItem('twiggy.toolnames') === 'on' } catch { return false } }
 
 /** Bold, bullets and paragraphs only. Everything goes through html`...`, so it is always escaped. */
-function richText(text) {
+function richText(text, writing) {
   const inline = (line) => line.split(/(\*\*[^*]+\*\*)/).map((part) => (part.startsWith('**') && part.endsWith('**') ? html`<b>${part.slice(2, -2)}</b>` : part.replace(/[*`]/g, '')))
   const broken = (lines) => lines.map((l, i) => [i > 0 && html`<br>`, inline(l)])
   const blocks = []
@@ -81,8 +81,11 @@ function richText(text) {
     else if (last?.kind === 'text') last.lines.push(line)
     else blocks.push({ kind: 'text', lines: [line.replace(/^#+\s*/, '')] })
   }
-  return blocks.map((b) => b.kind === 'list' ? html`<ul>${b.items.map((lines) => html`<li>${broken(lines)}</li>`)}</ul>`
-    : b.kind === 'text' ? html`<p>${broken(b.lines)}</p>` : '')
+  // While the reply is being written, a mark after its last word says that there is more to come.
+  const shown = blocks.filter((b) => b.kind !== 'gap')
+  const caret = (last) => writing && last && html`<i class="caret" aria-hidden="true"></i>`
+  return shown.map((b, n) => b.kind === 'list' ? html`<ul>${b.items.map((lines, i) => html`<li>${broken(lines)}${caret(n === shown.length - 1 && i === b.items.length - 1)}</li>`)}</ul>`
+    : html`<p>${broken(b.lines)}${caret(n === shown.length - 1)}</p>`)
 }
 
 /** The dishes this turn's searches returned that can be ordered now and that the reply offers, as one-tap cards. */
@@ -107,7 +110,7 @@ export function genie(root, { id, query }) {
 
   const REST = 'What do you feel like?'
 
-  paint(root, html`<div class="genie night">
+  paint(root, html`<div class="genie band">
     <aside class="history" aria-label="Conversations"></aside>
     <section class="chat"><h1 class="sr">Genie</h1><div class="log" role="log" aria-live="off" tabindex="0" aria-label="Conversation"></div><p class="sr" role="status" data-announce></p>
       <div class="foot-chat"><div class="chat-dock"><button type="button" class="latest" data-action="latest" hidden>Latest message</button>
@@ -125,16 +128,21 @@ export function genie(root, { id, query }) {
     const cart = store.cart
     const follow = turns.length > 0 && nearEnd()
     patch(root.querySelector('.live-cart'), !cart?.items.length
-      ? html`<div class="bill day"><h2>Your cart</h2><p class="bill-note">Empty for now. It fills up here as you chat.</p></div>`
+      ? html`<div class="bill"><h2>Your cart</h2><p class="bill-note">Empty for now. It fills up here as you chat.</p></div>`
       : html`${cartBill(cart, 'Your cart', cart.restaurant?.name, html`<a class="btn wide" href="#/cart">Edit cart</a>`)}
-        <a class="cart-strip" href="#/cart"><b class="num" data-key="${cart.totalPaise}">${plural(cart.items.reduce((n, i) => n + i.quantity, 0), 'item')} · ${rupees(cart.totalPaise)}</b><span>${cart.restaurant?.name}</span></a>`)
+        <a class="cart-strip" href="#/cart"><b class="num">${plural(cart.items.reduce((n, i) => n + i.quantity, 0), 'item')} · ${price(cart.totalPaise)}</b><span>${cart.restaurant?.name}</span></a>`)
     // The strip takes room from the chat on a phone; keep the newest message in view.
     if (follow) toEnd()
   }
 
+  const earlier = () => root.querySelector('.earlier')
+  /** On a computer the earlier chats are a column. On a phone they are a list that opens over the chat. */
+  const roomForHistory = () => window.innerWidth > 900
   function drawHistory() {
-    paint(root.querySelector('.history'), html`<button class="btn secondary wide" data-action="new">${icons.plus}New chat</button>
-      ${conversations.length > 0 && html`<details class="earlier" ${window.innerWidth > 900 && html`open`}><summary>Earlier</summary><ul>${conversations.map((c) => html`<li><a href="#/genie/${c.id}" ${c.id === conversationId && html`aria-current="page"`}><span class="clip">${c.title}</span><small>${when(c.updatedAt)}</small></a></li>`)}</ul></details>`}`)
+    // A new reply updates the list; it must not close one that someone is reading.
+    const open = earlier()?.open ?? roomForHistory()
+    patch(root.querySelector('.history'), html`<button class="btn secondary wide" data-action="new">${icons.plus}New chat</button>
+      ${conversations.length > 0 && html`<details class="earlier" ${open && html`open`}><summary>Earlier</summary><ul>${conversations.map((c) => html`<li data-key="${c.id}"><a href="#/genie/${c.id}" ${c.id === conversationId && html`aria-current="page"`}><span class="clip">${c.title}</span><small>${when(c.updatedAt)}</small></a></li>`)}</ul></details>`}`)
   }
 
   function activity(turn) {
@@ -188,14 +196,15 @@ export function genie(root, { id, query }) {
     const dishes = turn.done ? dishesInReply(turn) : []
     const held = (d) => store.cart?.items.find((i) => i.dishId === d.id)?.quantity ?? 0
     return dishes.length > 0 && html`<ul class="suggestions">${dishes.map((d) => html`<li class="card suggestion" data-key="${d.id}">${dishPhoto(d.name)}<div class="grow"><b>${foodMark(d.vegType)}<span>${dishParts(d.name).dish}</span></b>
-      <small>${d.restaurantName}<br>${dishParts(d.name).option} · ${spice(d.spiceLevel)} · ${rupees(d.pricePaise)} · about ${d.etaMinutes} min</small></div>
-      ${held(d) > 0 ? stepper(held(d), d.name, d.id) : html`<button class="btn secondary" data-action="add" data-dish="${d.id}" data-restaurant="${d.restaurantId}" data-place="${d.restaurantName}" data-name="${d.name}" aria-label="Add ${d.name} from ${d.restaurantName}">Add</button>`}</li>`)}</ul>`
+      <small>${d.restaurantName}<br>${dishParts(d.name).option} · ${spice(d.spiceLevel)} · <span class="price-text">${rupees(d.pricePaise)}</span> · about ${d.etaMinutes} min</small></div>
+      ${held(d) > 0 ? stepper(held(d), d.name, d.id) : html`<button class="btn" data-action="add" data-dish="${d.id}" data-restaurant="${d.restaurantId}" data-place="${d.restaurantName}" data-name="${d.name}" aria-label="Add ${d.name} from ${d.restaurantName}">Add</button>`}</li>`)}</ul>`
   }
   const turnView = (turn) => html`${turn.user && html`<p class="mine">${turn.user}</p>`}
     ${turn.orderId && !turn.text ? orderCard(turn) : html`<div class="reply">${flame(!turn.done && !turn.error ? 'working' : '')}${activity(turn)}
-      ${turn.text ? richText(turn.text) : !turn.done && !turn.error && html`<p class="thinking">Thinking<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></p>`}${turn.orderId ? orderCard(turn) : outcome(turn)}
+      ${turn.text ? richText(turn.text, !turn.done && !turn.error) : !turn.done && !turn.error && html`<p class="thinking">Thinking<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></p>`}${turn.orderId ? orderCard(turn) : outcome(turn)}
       ${turn.error && html`<div class="note warn" role="alert"><p>${turn.error}</p>${turn === turns.at(-1) && html`<button class="btn secondary" data-action="again">Try again</button>`}</div>`}</div>`}`
 
+  let drawn = false
   const nearEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 160
   const toEnd = (behavior = 'instant') => log.scrollTo({ top: log.scrollHeight, behavior: calm() ? 'instant' : behavior })
   function drawLog({ stick = true } = {}) {
@@ -203,14 +212,24 @@ export function genie(root, { id, query }) {
     if (loadError) return patch(log, html`<div class="empty" role="alert">${thali(0)}<h2>That conversation didn’t load</h2><p>${loadError.message}</p><button class="btn secondary" data-action="new">Start a new one</button></div>`)
     const { profile } = store.user
     const follow = stick || nearEnd()
-    // Only what changed is touched, so a long chat stays smooth while a reply is written.
-    patch(log, turns.length === 0 ? (loading ? html`<p class="loading">Opening your chat…</p>` : html`<div class="intro">${thali()}<h2>What are you in the mood for?</h2>
+    const fresh = patch(log, turns.length === 0 ? (loading ? html`<p class="loading">Opening your chat…</p>` : html`<div class="intro">${thali()}<h2>What are you in the mood for?</h2>
       <p class="muted">Genie follows your saved preferences: ${DIET_SHORT[profile.dietaryPreference]}${profile.allergens.length > 0 && ', with your allergens left out'}. You always confirm the order yourself.</p>
       <ul class="starters">${starters(ideas).map((s) => html`<li><button class="chip" data-action="starter"><span>${s}</span>${icons.next}</button></li>`)}</ul></div>`)
       : turns.map((turn, i) => html`<div class="turn" data-key="turn-${i}">${turnView(turn)}</div>`))
+    if (drawn) settle(within(fresh, '.intro'), { rise: 0, time: 150 })
+    drawn = true
     if (turns.length === 0) log.scrollTop = 0
     else if (follow) toEnd()
     showLatest()
+  }
+  /** While a reply is written only its own turn is drawn, so the work does not grow with the length of the chat. */
+  function drawTurn(turn) {
+    const element = log.querySelector(`[data-key="turn-${turns.indexOf(turn)}"]`)
+    if (!element) return drawLog({ stick: false })
+    const follow = nearEnd()
+    patch(element, turnView(turn))
+    if (follow) toEnd()
+    root.querySelector('.latest').hidden = follow
   }
   const showLatest = () => { root.querySelector('.latest').hidden = turns.length === 0 || nearEnd() }
   function setSending(value) {
@@ -276,7 +295,7 @@ export function genie(root, { id, query }) {
     announce('Genie is working on it.')
     controller = new AbortController()
     let frame = 0
-    const redraw = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => root.isConnected && drawLog({ stick: false })) }
+    const redraw = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => root.isConnected && drawTurn(turn)) }
     try {
       const finished = await streamTurn({
         message: turn.user, conversationId, signal: controller.signal,
@@ -320,7 +339,7 @@ export function genie(root, { id, query }) {
         if (conversationId && location.hash !== `#/genie/${conversationId}`) history.replaceState(null, '', `#/genie/${conversationId}`)
         loadConversations()
         if (window.innerWidth > 900) box.focus()
-        if ((spoken || speakReplies) && turn.text && !turn.error) speak(turn.text).catch((error) => toast(error.message))
+        if ((spoken || speakReplies) && turn.text && !turn.error) speak(turn.text).catch((error) => toast(error.message, 'error'))
       }
     }
   }
@@ -339,7 +358,7 @@ export function genie(root, { id, query }) {
     label('Listening… pause when you’re done')
     listening = listen({
       onWorking: () => label('Got it. One moment…'),
-      onError: (message) => { finish(); toast(message) },
+      onError: (message) => { finish(); toast(message, 'error') },
       onText: (text) => {
         finish()
         if (!root.isConnected) return
@@ -394,6 +413,11 @@ export function genie(root, { id, query }) {
   box.addEventListener('input', grow)
   // Redraws must not close a trace someone has opened.
   log.addEventListener('toggle', (event) => { const t = turns[event.target.dataset?.turn]; if (t) t.traceOpen = event.target.open }, true)
+  const closeHistory = () => { if (!roomForHistory() && earlier()?.open) { earlier().open = false; return true } }
+  const onPress = (event) => { if (!event.target.closest('.earlier')) closeHistory() }
+  const onEscape = (event) => { if (event.key === 'Escape' && closeHistory()) earlier().querySelector('summary').focus() }
+  document.addEventListener('click', onPress)
+  document.addEventListener('keydown', onEscape)
   const change = async (el, by) => {
     const { action, id: dish } = el.dataset
     await stepQuantity(el, by)
@@ -425,5 +449,6 @@ export function genie(root, { id, query }) {
     less: (el) => change(el, -1),
     more: (el) => change(el, 1),
   })
-  return () => { controller?.abort(); listening?.cancel(); stopSpeaking(); stops.forEach((stop) => stop()); off() }
+  return () => { controller?.abort(); listening?.cancel(); stopSpeaking(); stops.forEach((stop) => stop()); off()
+    document.removeEventListener('click', onPress); document.removeEventListener('keydown', onEscape) }
 }

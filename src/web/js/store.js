@@ -17,12 +17,24 @@ export function setUser(user) {
   if (!user) Object.assign(store, { cart: null, group: null })
   notify()
 }
+let changes = 0
+/** The live stream can deliver the last cart but one after a press of + has already been answered. */
+const isOlder = (cart) => Boolean(cart?.cart && store.cart?.cart?.id === cart.cart.id && cart.cart.version < store.cart.cart.version)
 export function setCart(cart) {
+  if (isOlder(cart)) return store.cart
+  changes++
   store.cart = cart
   notify()
   return cart
 }
-export const refreshCart = async () => setCart(await backend.cart())
+/** Asks again when the cart changed while the question was on its way: that answer may be older than what is shown. */
+export async function refreshCart() {
+  for (;;) {
+    const asked = changes
+    const cart = await backend.cart()
+    if (asked === changes) return setCart(cart)
+  }
+}
 export function setGroup(group) {
   store.group = group
   notify()

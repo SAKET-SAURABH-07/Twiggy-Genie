@@ -51,16 +51,19 @@ export function billLines(items) {
   })
 }
 
+/** An amount that can change while it is on the page. It is keyed, so a new amount is a new element and shows that it changed. */
+export const price = (paise, text = rupees(paise)) => html`<span class="roll" data-number="price" data-key="${paise}">${text}</span>`
+
 /** The paper bill used for the cart, the review and the receipt. */
 export function bill({ title, note, items, subtotalPaise, deliveryFeePaise, totalPaise, footer }) {
-  return html`<section class="bill day" aria-label="${title}">
+  return html`<section class="bill" aria-label="${title}">
     <h2>${title}</h2>
     ${note && html`<p class="bill-note">${note}</p>`}
     ${items?.length && html`<ul class="bill-lines">${billLines(items)}</ul>`}
     <dl class="bill-sums">
-      <div><dt>Subtotal</dt><dd class="num">${rupees(subtotalPaise)}</dd></div>
-      <div><dt>Delivery</dt><dd class="num">${rupees(deliveryFeePaise)}</dd></div>
-      <div class="bill-total"><dt>Total</dt><dd class="num"><b data-key="${totalPaise}">${rupees(totalPaise)}</b></dd></div>
+      <div><dt>Subtotal</dt><dd class="num">${price(subtotalPaise)}</dd></div>
+      <div><dt>Delivery</dt><dd class="num">${price(deliveryFeePaise)}</dd></div>
+      <div class="bill-total"><dt>Total</dt><dd class="num"><b>${price(totalPaise)}</b></dd></div>
     </dl>
     ${footer}
   </section>`
@@ -79,10 +82,10 @@ export function previewBill(preview, title, note, footer) {
 export const orderItems = (order) =>
   order.items.map((item) => ({ name: item.dishName, quantity: item.quantity, lineTotalPaise: item.lineTotalPaise, vegType: item.vegType }))
 
-/** The number is keyed, so a new quantity is a new element and rolls in. */
+/** The number is keyed, so a new quantity is a new element and moves in from the right side, whoever changed it. */
 export const stepper = (quantity, label, id = '') => html`<span class="stepper" role="group" aria-label="Quantity of ${label}">
   <button type="button" data-action="less" data-id="${id}" aria-label="One less ${label}">−</button>
-  <span class="num" aria-live="polite"><b data-key="${quantity}">${quantity}</b></span>
+  <span class="num" aria-live="polite"><b class="roll" data-number="count" data-key="${quantity}">${quantity}</b></span>
   <button type="button" data-action="more" data-id="${id}" aria-label="One more ${label}">+</button>
 </span>`
 

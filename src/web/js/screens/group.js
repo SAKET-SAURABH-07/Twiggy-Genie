@@ -1,6 +1,6 @@
 // The page a friend opens from a group order link. No account needed: just a name.
 import { backend } from '../api.js'
-import { emptyState, errorState, foodMark, rating, stepper, thali } from '../components.js'
+import { emptyState, errorState, foodMark, price, rating, stepper, thali } from '../components.js'
 import { busy, html, onActions, patch, toast } from '../dom.js'
 import { allergenText, dishParts, openText, plural, rupees, spice, STATUS } from '../format.js'
 import { dishPhoto, photo, restaurantPhotoName } from '../photos.js'
@@ -21,10 +21,10 @@ export function group(root, { id: code }) {
   let lastDrawn = ''
   let saving = 0
 
-  const order = () => html`<section class="bill day" aria-label="The order so far"><h2>The order so far</h2>
+  const order = () => html`<section class="bill" aria-label="The order so far"><h2>The order so far</h2>
     ${data.items.length === 0 ? html`<p class="bill-note">Nothing yet. Be the first to add something.</p>` : html`
       <ul class="bill-lines">${data.items.map((i) => html`<li data-key="${i.dishId ?? i.name}">${foodMark(i.vegType)}<span class="grow">${dishParts(i.name).dish}<small>${i.lines.map((l) => `${l.by ?? data.hostName} × ${l.quantity}`).join(', ')}</small></span><span class="num">${rupees(i.lineTotalPaise)}</span></li>`)}</ul>
-      <dl class="bill-sums"><div class="bill-total"><dt>Total</dt><dd class="num">${rupees(data.totalPaise)}</dd></div></dl>
+      <dl class="bill-sums"><div class="bill-total"><dt>Total</dt><dd class="num">${price(data.totalPaise)}</dd></div></dl>
       <p class="bill-note">With delivery. ${data.hostName} confirms and places the order.</p>`}</section>`
 
   function draw() {
@@ -39,7 +39,7 @@ export function group(root, { id: code }) {
         ${placed && data.orderStatus && html`<p class="eta"><b>${STATUS[data.orderStatus].title}</b></p>`}</div></div>`)
     }
     const joined = Boolean(data.me)
-    patch(root, html`<section class="place night">${photo(restaurantPhotoName({ ...r, matchingDishes: data.menu }), 'place-photo', { eager: true })}<div class="place-text">
+    patch(root, html`<section class="place band">${photo(restaurantPhotoName({ ...r, matchingDishes: data.menu }), 'place-photo', { eager: true })}<div class="place-text">
         <p class="lead">${hostName}’s group order</p><h1>${r.name}</h1><ul class="facts">${r.rating && html`<li>${rating(r.rating)}</li>`}<li>${r.cuisine}</li><li>${openText(r)}</li></ul></div></section>
       <div class="page with-side"><div>
         ${!r.isOrderable && html`<p class="note warn">This restaurant isn’t taking orders right now.</p>`}
@@ -48,9 +48,9 @@ export function group(root, { id: code }) {
         <ul class="rows menu-rows">${data.menu.map((d) => {
           const { dish, option } = dishParts(d.name)
           const mine = data.me?.quantities[d.id] ?? 0
-          return html`<li class="menu-row" data-key="${d.id}" data-reveal>${dishPhoto(d.name)}<div class="grow"><h2>${foodMark(d.vegType)}<span>${dish}</span></h2>
-            <p class="muted">${option} · ${spice(d.spiceLevel)} · ${rupees(d.pricePaise)}</p><p class="muted small">${allergenText(d.allergens)}</p></div>
-            ${joined && r.isOrderable && (mine > 0 ? stepper(mine, d.name, d.id) : html`<button class="btn secondary" data-action="more" data-id="${d.id}" aria-label="Add ${d.name}">Add</button>`)}</li>`
+          return html`<li class="menu-row" data-key="${d.id}">${dishPhoto(d.name)}<div class="grow"><h2>${foodMark(d.vegType)}<span>${dish}</span></h2>
+            <p class="muted">${option} · ${spice(d.spiceLevel)} · <span class="price-text">${rupees(d.pricePaise)}</span></p><p class="muted small">${allergenText(d.allergens)}</p></div>
+            ${joined && r.isOrderable && (mine > 0 ? stepper(mine, d.name, d.id) : html`<button class="btn" data-action="more" data-id="${d.id}" aria-label="Add ${d.name}">Add</button>`)}</li>`
         })}</ul>
         ${data.hiddenDishes > 0 && html`<p class="muted note">${plural(data.hiddenDishes, 'dish', 'dishes')} left out to suit ${hostName}’s order. For your own allergies, check the labels above and ask the restaurant.</p>`}
       </div><aside class="side">${order()}</aside></div>`)
@@ -74,7 +74,7 @@ export function group(root, { id: code }) {
   async function set(dishId, change, action) {
     const quantity = Math.max(0, Math.min(10, (data.me.quantities[dishId] ?? 0) + change))
     saving += 1
-    try { data = await backend.setGuestQuantity(code, member, dishId, quantity) } catch (failure) { toast(failure.message) }
+    try { data = await backend.setGuestQuantity(code, member, dishId, quantity) } catch (failure) { toast(failure.message, 'error') }
     saving -= 1
     lastDrawn = JSON.stringify(data)
     draw()
@@ -92,7 +92,7 @@ export function group(root, { id: code }) {
         memory.set(code, member)
         document.activeElement?.blur()
         await load()
-      } catch (failure) { toast(failure.message) }
+      } catch (failure) { toast(failure.message, 'error') }
     }),
     more: (el) => set(el.dataset.id, 1, 'more'),
     less: (el) => set(el.dataset.id, -1, 'less'),

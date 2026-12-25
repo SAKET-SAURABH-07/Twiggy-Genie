@@ -52,7 +52,7 @@ export function developer(root) {
   })
   root.addEventListener('change', (event) => {
     if (!event.target.matches('[data-toolnames]')) return
-    try { localStorage.setItem('twiggy.toolnames', event.target.checked ? 'on' : 'off') } catch { toast('This browser won’t remember that.') }
+    try { localStorage.setItem('twiggy.toolnames', event.target.checked ? 'on' : 'off') } catch { toast('This browser won’t remember that.', 'error') }
   })
   return onActions(root, {
     create: (form) => attempt(form, 'Creating…', async (data) => {
@@ -63,6 +63,6 @@ export function developer(root) {
       await enter(token)
     }),
     connect: (form) => attempt(form, 'Connecting…', (data) => enter(data.get('token').trim())),
-    copy: () => navigator.clipboard.writeText(getToken()).then(() => toast('Token copied. Treat it like a password.'), () => toast('Copying was blocked by the browser.')),
+    copy: () => navigator.clipboard.writeText(getToken()).then(() => toast('Token copied. Treat it like a password.', 'success'), () => toast('Copying was blocked by the browser.', 'error')),
   })
 }

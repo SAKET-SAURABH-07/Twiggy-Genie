@@ -2,7 +2,8 @@ import { backend } from '../api.js'
 import { replaceCart } from '../cart-actions.js'
 import { onOrderUpdate, onReconnect } from '../live.js'
 import { bill, emptyState, errorState, icons, orderItems, orderBars, skeletons, thali } from '../components.js'
-import { busy, html, onActions, openDialog, patch, toast } from '../dom.js'
+import { busy, html, onActions, openDialog, patch, toast, toastOnArrival, within } from '../dom.js'
+import { settle } from '../motion.js'
 import { dishParts, orderNumber, rupees, STATUS, time, when } from '../format.js'
 import { dishPhoto } from '../photos.js'
 import { store } from '../store.js'
@@ -29,17 +30,21 @@ const summary = (order) => order.items.map((i) => `${dishParts(i.dishName).dish}
 function orderList(root) {
   let list = null
   let error = null
-  const row = (order) => html`<li data-key="${order.id}" data-reveal><a class="order-row" href="#/orders/${order.id}">${dishPhoto(order.items[0].dishName)}<div class="grow"><h3>${order.restaurantName}</h3>
+  let shown = false
+  const row = (order) => html`<li data-key="${order.id}"><a class="order-row" href="#/orders/${order.id}">${dishPhoto(order.items[0].dishName)}<div class="grow"><h3>${order.restaurantName}</h3>
       <p class="muted clip">${summary(order)}</p><p class="muted small">${when(order.createdAt)}</p></div>
       <div class="order-side"><b class="num">${rupees(order.totalPaise)}</b><span class="status ${order.status.toLowerCase()}">${STATUS[order.status].title}</span></div></a></li>`
-  const live = (order) => html`<li data-key="${order.id}"><a class="order-row order-card night" href="#/orders/${order.id}"><div class="grow"><div class="between"><div><p class="muted">${order.restaurantName}</p><h3>${STATUS[order.status].title}</h3></div><b class="num">${rupees(order.totalPaise)}</b></div>
+  const live = (order) => html`<li data-key="${order.id}"><a class="order-row order-card" href="#/orders/${order.id}"><div class="grow"><div class="between"><div><p class="muted">${order.restaurantName}</p><h3>${STATUS[order.status].title}</h3></div><b class="num">${rupees(order.totalPaise)}</b></div>
       <p class="muted clip">${summary(order)}</p>${order.estimatedDeliveryAt && html`<p>Expected around <b class="num">${time(order.estimatedDeliveryAt)}</b></p>`}${orderBars(order.status)}</div></a></li>`
   function draw() {
     const active = (list ?? []).filter((o) => ACTIVE.has(o.status))
     const past = (list ?? []).filter((o) => !ACTIVE.has(o.status))
-    patch(root, html`<div class="page medium"><h1>My orders</h1>${error ? errorState(error) : !list ? skeletons(3, 'rows stack') : list.length === 0
+    const fresh = patch(root, html`<div class="page medium"><h1>My orders</h1>${error ? errorState(error) : !list ? skeletons(3, 'rows stack') : list.length === 0
       ? emptyState('No orders yet', 'When you confirm an order it will show up here.', html`<a class="btn" href="#/explore">Explore restaurants</a>`)
-      : html`${active.length > 0 && html`<h2>On the go</h2><ul class="rows">${active.map(live)}</ul>`}${past.length > 0 && html`<h2>Earlier</h2><ul class="rows">${past.map(row)}</ul>`}`}</div>`)
+      : html`${active.length > 0 && html`<h2 data-key="active">On the go</h2><ul class="rows" data-key="active-list">${active.map(live)}</ul>`}${past.length > 0 && html`<h2 data-key="past">Earlier</h2><ul class="rows" data-key="past-list">${past.map(row)}</ul>`}`}</div>`)
+    // The first few together when the list arrives; later only an order that is new here or has moved to Earlier.
+    settle(within(fresh, '.rows > li').slice(0, 4), { rise: 6, step: shown ? 0 : 30 })
+    shown = Boolean(list)
   }
   async function load() {
     try { list = (await backend.orders()).orders; error = null } catch (failure) { if (!list) error = failure }
@@ -74,7 +79,7 @@ function orderDetail(root, id, isNew) {
     if (!data) return patch(root, html`<div class="page medium"><h1 class="sr">Your order</h1><div class="skeleton tall"></div></div>`)
     const { order, history } = data
     const simulated = history.some((h) => h.simulated)
-    patch(root, html`<section class="track-hero night"><div class="track-in"><div>
+    patch(root, html`<section class="track-hero band"><div class="track-in"><div>
       <a class="crumb" href="#/orders">${icons.back}All orders</a>
       ${isNew && order.status === 'PLACED' && html`<br><span class="order-placed">${icons.check} Order placed</span>`}
       <h1 data-status>${STATUS[order.status].title}</h1><p class="sr" role="status">${news}</p>
@@ -85,8 +90,8 @@ function orderDetail(root, id, isNew) {
       ${timeline(data)}</div></section>
       <div class="page with-side"><div>
       <p class="muted">${simulated ? 'This is a demo: progress is simulated, not reported by a real kitchen or courier.' : ACTIVE.has(order.status) ? 'Updates here by itself. This shows order progress, not a courier’s location.' : ''}</p>
-      <div class="actions">${order.canCancel && html`<button class="btn secondary" data-action="cancel">Cancel order</button>`}
-        ${!ACTIVE.has(order.status) && html`<button class="btn" data-action="again">Order again</button>`}
+      <div class="actions">${order.canCancel && html`<button class="btn danger" data-action="cancel">Cancel order</button>`}
+        ${!ACTIVE.has(order.status) && html`<button class="btn accent" data-action="again">Order again</button>`}
         <a class="btn secondary" href="#/genie">Ask Genie about this</a></div>
       ${againProblem && html`<div class="note warn again-problem" role="alert" data-again-error><p>${againProblem.text}</p>${againProblem.retry
         ? html`<button class="btn secondary" data-action="again">Try again</button>` : html`<a class="btn secondary" href="#/restaurant/${order.restaurantId}">See the menu</a>`}</div>`}</div>
@@ -122,10 +127,10 @@ function orderDetail(root, id, isNew) {
     retry: load,
     cancel: async () => {
       const reason = await openDialog(html`<h2>Cancel this order?</h2><p>You can do this until the kitchen starts cooking.</p><div class="dialog-actions stack">
-        ${['I ordered by mistake', 'It’s taking too long', 'I want to change something'].map((r) => html`<button class="btn secondary" data-action="close" data-value="${r}">${r}</button>`)}
+        ${['I ordered by mistake', 'It’s taking too long', 'I want to change something'].map((r) => html`<button class="btn danger" data-action="close" data-value="${r}">${r}</button>`)}
         <button class="btn" data-action="close">Keep my order</button></div>`)
       if (!reason) return
-      try { await backend.cancelOrder(id, reason) } catch (failure) { toast(failure.message) }
+      try { await backend.cancelOrder(id, reason) } catch (failure) { toast(failure.message, 'error') }
       await load()
     },
     again: (el) => busy(el, 'Filling your cart…', async () => {
@@ -133,22 +138,21 @@ function orderDetail(root, id, isNew) {
       try {
         if (store.cart?.items.length) {
           const choice = await openDialog(html`<h2>Replace your cart?</h2><p>Your current dishes will be removed.</p><div class="dialog-actions">
-            <button class="btn" data-action="close" data-value="yes">Replace it</button><button class="btn secondary" data-action="close">Keep my cart</button></div>`)
+            <button class="btn danger" data-action="close" data-value="yes">Replace it</button><button class="btn secondary" data-action="close">Keep my cart</button></div>`)
           if (choice !== 'yes') return
         }
         const refused = await replaceCart(order.restaurantId, order.items)
         if (!root.isConnected) return
         const why = 'no longer available, or not a fit for your saved preferences or what you told Genie'
         if (refused.length === order.items.length) return showAgainProblem(`These dishes can’t be added now: ${why}. Your cart is as it was.`, false)
-        // Changing the page hides any message, so this one waits for the cart to open.
-        if (refused.length) addEventListener('hashchange', () => toast(`Not added: ${refused.map((item) => item.dishName).join(', ')} (${why}).`), { once: true })
+        if (refused.length) toastOnArrival(`Not added: ${refused.map((item) => item.dishName).join(', ')} (${why}).`, 'error')
         location.hash = '#/cart'
       } catch (failure) {
         // Below 500 the server wrote the reason for the customer, such as a closed restaurant.
         const reason = failure.status >= 500 ? '' : ` ${failure.message}`
         const text = `We couldn’t fill your cart.${reason} ${failure.cartKept ? 'Your cart is as it was.' : 'We couldn’t put your earlier cart back either, so please check it.'}`
         if (root.isConnected) showAgainProblem(text, true)
-        else toast(text)
+        else toast(text, 'error')
       }
     }),
   })]
