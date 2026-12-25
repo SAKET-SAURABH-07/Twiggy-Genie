@@ -415,6 +415,8 @@ img.ph, .place-photo { filter: var(--photo); }
 .suggestions > li:nth-child(2) { animation-delay: .04s; } .suggestions > li:nth-child(3) { animation-delay: .07s; } .suggestions > li:nth-child(n + 4) { animation-delay: .09s; }
 .quick { --rise: 4px; display: flex; gap: var(--space-xs); margin-top: var(--space-md); animation: rise .16s var(--ease-out); }
 .quick .btn { min-width: 92px; }
+.quick.keep-choice { flex-wrap: wrap; }
+.quick.keep-choice p { flex-basis: 100%; margin: 0; }
 .track-card { display: grid; gap: var(--space-2xs); max-width: 480px; margin-top: var(--space-md); padding: var(--space-lg); border-radius: var(--radius-card); background: var(--color-paper-3); color: var(--color-ink); animation: rise .2s var(--ease-out); }
 .track-card .muted { color: var(--color-ink-2); }
 .track-card .bars { margin: var(--space-sm) 0 var(--space-2xs); }

@@ -43,7 +43,7 @@ const AFTER = {
 }
 
 /** Saved with a reply by the server itself. They are not tool calls. */
-const SERVER_NOTES = new Set(['order_placed', 'profile_question', 'profile_saved', 'restriction_question', 'restriction_dropped', 'budget_check', 'preference_question', 'dish_question'])
+const SERVER_NOTES = new Set(['order_placed', 'profile_question', 'profile_saved', 'restriction_question', 'restriction_dropped', 'budget_check', 'preference_question', 'dish_question', 'order_question'])
 
 /** Provider problems in the customer's words; anything else already reads well from the server. */
 const PLAIN_ERRORS = {
@@ -60,7 +60,11 @@ const PLAIN_ERRORS = {
 const plainError = (error) => PLAIN_ERRORS[error?.code] ?? error?.message ?? 'Genie couldn’t finish that. Please try again.'
 
 /** The questions Genie asks in fixed words that a plain yes or no answers. The buttons send exactly that word. */
-const YES_OR_NO = new Set(['Asked whether to save this to the profile', 'Asked whether to avoid this', 'Asked whether to end a restriction'])
+const YES_OR_NO = new Set(['Asked whether to avoid this', 'Asked whether to end a restriction'])
+
+/** Where to keep an allergy the customer named: the server's fixed question, and its two answers. */
+const ASKS_WHERE = 'Asked whether to save this to the profile'
+const WHERE = ['Save to my account', 'Only this chat']
 
 /** What one step was about, in the customer's words. Built from the request and its result, never from an error code. */
 function describe({ name, arguments: args = {}, ok, summary = '' }) {
@@ -267,9 +271,12 @@ export function genie(root, { id, query }) {
     const at = turns.indexOf(turn)
     return dishes.length > 0 && html`<ul class="suggestions">${dishes.map((d) => flashcard(d, `${at}:${d.id}`, held(d)))}</ul>`
   }
+  /** Under the reply and its dishes, because the dishes were asked for first. */
+  const whereToKeep = (turn) => turn === turns.at(-1) && turn.done && !turn.preview && turn.calls.some((c) => c.summary === ASKS_WHERE || c.awaitingSave) &&
+    html`<div class="quick keep-choice" role="group" aria-label="Remember what you avoid">${turn.calls.some((c) => !SERVER_NOTES.has(c.name)) && html`<p class="muted">Remember what you avoid:</p>`}${WHERE.map((answer) => html`<button class="btn secondary" data-action="answer">${answer}</button>`)}</div>`
   const turnView = (turn) => html`${turn.user && html`<p class="mine">${turn.user}</p>`}
     ${turn.orderId && !turn.text ? orderCard(turn) : html`<div class="reply">${mark(!turn.done && !turn.error ? 'working' : '')}${turn.text || turn.done || turn.error ? activity(turn) : working(turn)}
-      ${turn.text && richText(turn.text, !turn.done && !turn.error)}${turn.orderId ? orderCard(turn) : (turn.text || turn.done || turn.error) && outcome(turn)}
+      ${turn.text && richText(turn.text, !turn.done && !turn.error)}${turn.orderId ? orderCard(turn) : (turn.text || turn.done || turn.error) && outcome(turn)}${whereToKeep(turn)}
       ${turn.error && html`<div class="note warn" role="alert"><p>${turn.error}</p>${turn === turns.at(-1) && html`<button class="btn secondary" data-action="again">Try again</button>`}</div>`}</div>`}`
 
   let drawn = false
@@ -319,7 +326,7 @@ export function genie(root, { id, query }) {
       else if (placed) {
         // Placed from chat: the reply answers the customer's "yes". Placed elsewhere: a note of its own.
         const answered = list.at(-1)?.user && !list.at(-1).text && !list.at(-1).orderId ? list.at(-1) : null
-        if (answered) Object.assign(answered, { text: m.content, orderId: placed.orderId })
+        if (answered) Object.assign(answered, { text: m.content, orderId: placed.orderId, calls: calls.map((c) => ({ ...c })) })
         else list.push({ orderId: placed.orderId, calls: [], done: true })
       }
       else if (list.at(-1)?.user && !list.at(-1).text && !list.at(-1).orderId) Object.assign(list.at(-1), { text: m.content, calls: calls.map((c) => ({ ...c })) })
@@ -382,6 +389,8 @@ export function genie(root, { id, query }) {
           else if (event.type === 'error') turn.error = plainError(event.error)
           else if (event.type === 'done') {
             Object.assign(turn, { done: true, text: event.reply, preview: event.preview, cart: event.cart ?? turn.cart })
+            // The server's own questions are not streamed as steps; their buttons depend on them.
+            turn.calls.push(...event.toolCalls.filter((c) => SERVER_NOTES.has(c.name) && !turn.calls.some((known) => known.id === c.id)))
             turn.secondYes = event.preview && event.toolCalls.some((c) => c.name === 'place_order')
             if (event.order) { turn.orderId = event.order.id; loadTracking(); turn.celebrate = true }
             if (event.cart) setCart(event.cart)

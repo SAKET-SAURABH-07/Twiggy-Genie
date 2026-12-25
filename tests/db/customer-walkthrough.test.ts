@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { falseCancelClaimNotice, withoutClaimsOf, withoutToolNames } from '../../src/domain/claims.ts'
-import { amountAgreed, asksToOrderCart, asksToSeeOrder, heldBack, isClearYes, listsNamesInHindi, orderIntent, replyLanguage, statedLimitPaise, withoutSpiceWords } from '../../src/domain/genie-guards.ts'
+import { loadDataset } from '../../src/db/dataset.ts'
+import { amountAgreed, asksForDrink, asksToOrderCart, asksToSeeOrder, heldBack, isClearYes, listsNamesInHindi, orderIntent, replyLanguage, statedLimitPaise, withoutDrinkTalk, withoutDrinkWords, withoutSpiceWords } from '../../src/domain/genie-guards.ts'
 
 describe('a limit, however the rupee is spelt', () => {
   test('is understood', () => {
@@ -100,4 +101,20 @@ test('a false "placed" sentence goes, the rest of the reply stays', () => {
   assert.equal(withoutClaimsOf('placed', 'Your order has been placed! It has one dosa.\n\nShall I place this order?'), 'It has one dosa.\n\nShall I place this order?')
   assert.equal(withoutClaimsOf('placed', 'No order has been placed yet.'), 'No order has been placed yet.')
   assert.equal(withoutClaimsOf('placed', 'Order placed!'), '')
+})
+
+describe('drinks, which nobody sells', () => {
+  test('no dish in the dataset is a drink, so saying so is true', () => {
+    assert.deepEqual(loadDataset().dishes.filter((dish) => asksForDrink(dish.name)).map((dish) => dish.name), [])
+    assert.deepEqual(loadDataset().restaurants.filter((place) => asksForDrink(place.name)).map((place) => place.name), [])
+  })
+  test('asking for one is recognised in English, Hinglish and Hindi, and other messages are left alone', () => {
+    for (const yes of ['do you have any drinks?', 'I want a cold drink', 'show me coffee', 'lassi under 100', 'kuch peene ko hai?', 'ek chai aur samosa chahiye', 'drinks nahi hai kya?', 'order a masala dosa and a coke', 'mango juice', 'a bottle: water bottle', 'मुझे कुछ पीने को चाहिए', 'एक चाय', 'cold drinks milegi?']) assert.equal(asksForDrink(yes), true, yes)
+    for (const no of ['pani puri', 'Chocolate Brownie', 'chicken steak', 'kuch chahiye', "I'm allergic to coffee", 'dosa without chai', "I don't want drinks", 'drinks nahi chahiye', 'milk allergy', 'steamed idli', 'chaat dikhao', 'paneer']) assert.equal(asksForDrink(no), false, no)
+  })
+  test('the rest of the request and of the reply stays', () => {
+    assert.equal(withoutDrinkWords('samosa chai'), 'samosa')
+    assert.equal(withoutDrinkWords('cold drink'), '')
+    assert.equal(withoutDrinkTalk("I don't see coke among the dishes that fit your diet. I've added a Masala Dosa.\n- Pani Puri, ₹92"), "I've added a Masala Dosa.\n- Pani Puri, ₹92")
+  })
 })

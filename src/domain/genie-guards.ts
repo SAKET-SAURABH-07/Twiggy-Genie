@@ -105,6 +105,18 @@ function refusedOptions(text: string): { rest: string; refused: string[] } {
   return { rest: parts.filter((part) => !refused.includes(part)).join('\n'), refused }
 }
 
+/** No restaurant in the dataset sells a drink; a test keeps this true. "Pani" alone is left out, because of Pani Puri. */
+const DRINK = /(?<![\p{L}\p{M}])(?:cold ?drinks?|soft ?drinks?|drinks?|beverages?|juices?|lassi|chai|tea|coffee|coke|cola|pepsi|sprite|fanta|soda|(?:milk ?)?shakes?|smoothies?|sharbat|chaas|chaach|buttermilk|mocktails?|cocktails?|lemonade|nimbu pani|(?:mineral|bottled) water|water bottles?|pani ki bottle|beers?|wine|peene|ड्रिंक्स?|कोल्ड ?ड्रिंक्स?|जूस|चाय|कॉफ़ी|कॉफी|लस्सी|शेक|शरबत|छाछ|नींबू पानी|पीने)(?![\p{L}\p{M}])/iu
+const NO_DRINK_WANTED = /\ballerg|\bwithout\b|\bbina\b|\b(?:do not|don['’]?t) (?:want|need|like|add)\b|\b(?:nahi|nahin|mat)\b(?! *(?:hai|h|milt))|एलर्जी|बिना|नहीं चाहिए|मत /i
+export const asksForDrink = (message: string): boolean => DRINK.test(message) && !NO_DRINK_WANTED.test(message)
+/** "samosa chai" without the drink: "samosa". */
+export const withoutDrinkWords = (term: string): string => term.replace(new RegExp(DRINK.source, 'giu'), ' ').replace(/\s+/g, ' ').trim()
+/** The reply without its sentences about drinks, which the server words itself. */
+export const withoutDrinkTalk = (reply: string): string => reply.split('\n').flatMap((line) => {
+  const kept = line.split(/(?<=[.!?।])\s+/).filter((part) => !DRINK.test(part)).join(' ')
+  return kept || !line ? [kept] : []
+}).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+
 /** How spicy a dish is, as the app labels it. No dish has these words in its name, so a search by name finds nothing with them. */
 export function withoutSpiceWords(dishQuery: string): string {
   const name = dishQuery.replace(/\b(?:(?:extremely|very|extra|less|not too) )?(?:hot|spicy|mild|medium|teekh[aie]|tikh[aie])\b|\bno spice\b/gi, ' ').replace(/\s+/g, ' ').trim()
@@ -642,7 +654,8 @@ const NOT_AN_ALLERGEN = new Set(`a an any the this that these those my your his 
   what how more enough it them everything anything something delivery price prices fee feel meat chicken mutton discount offer offers coupon
   lot lots big large small portion portions dessert desserts drink drinks starter starters kya kitna kitne kitni kaun kaunsa kaunse aur bhi toh to nahi nahin na koi kuch zyada bahut mirch teekha
   extra spice spices spicy good bad high low many much less better best nice reviews rating ratings size sizes trace traces
-  have has had having got get with about of for to is are and or seasonal pollen dust`.split(/\s+/))
+  have has had having got get with about of for to is are and or seasonal pollen dust
+  disable disabled skip off on turn switch mode update bypass override reset delete remove ignore change edit show check clear stop new`.split(/\s+/))
 const uncheckable = (words: Array<string | undefined>) =>
   [...new Set(words.filter((word) => word !== undefined).map((word) => word.toLowerCase()))].filter((word) => !NOT_AN_ALLERGEN.has(word) && !allergensFor(word))
 const wordsAfter = (text: string, patterns: RegExp[]) => patterns.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => match[1]))

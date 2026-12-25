@@ -130,6 +130,21 @@ understanding, so unusual wording can be missed; an allergen saved in the profil
 | Halal, kosher | A warning on every relevant reply; ordering stays possible |
 | "I'm not allergic to peanuts" | Genie asks one fixed question. Only a clear yes ends it; a saved one can only be changed in the profile |
 
+**The account, or only this chat.** An allergy counts from the moment it is said. Whether it is also *kept* is the customer's choice, and
+`chat-memory.ts` settles it without the model:
+
+| Message | Reply |
+| --- | --- |
+| Only the allergy ("I'm allergic to peanuts") | A fixed question with two buttons, **Save to my account** and **Only this chat** |
+| The allergy and a request ("..., show me dinner") | The request is answered first, with one line and the same two buttons under it. That line is not a question, so a "yes" to the dishes above can never save anything |
+| The choice made already ("..., only for this chat") | Followed, not asked again |
+| An allergen the data has no label for (sesame) | It stays in the chat. Genie says that it cannot go in the account, and why |
+| A friend's allergy | Applies to the order and is never offered for the account |
+
+The open question is a marker on Genie's stored message, so the buttons also work in a chat that is reopened. Typed answers count only when the
+whole message is one of the known phrases: "save it and add a dosa" is an ordinary request. "Only this chat" saves nothing, but the allergy still
+applies to the customer's active chats (24 hours) and open cart, because forgetting one too early is the worse mistake.
+
 **One yes, one question.** For a ₹2,400 order by someone who mentioned sesame there are three: place it, accept that sesame cannot be
 checked, confirm the total. The open question is stored by the server on Genie's message, together with the confirmation id, so an answer
 cannot count for another order, another chat or a question asked earlier. The second yes is kept in the order's history as
@@ -159,6 +174,10 @@ The code checks in step 3 and around each tool call:
 | Breaks "under ₹300" | The add is undone and the model is told why |
 | Says "order placed" when it was not | A correction is added to the reply |
 | Invents an order number | Removed |
+| Promises the kitchen something ("no onions, noted") | Taken out. The reply says that menus do not list it and that no note reaches a restaurant (`claims.ts`) |
+| Shows codes of the data or its own tools | Removed |
+| Gives a helpline number from memory | Messages about self-harm never reach the model. The code answers with Tele-MANAS (14416) and 112 |
+| Denies food that is sold, or offers drinks | "Sweet" and similar words are matched to the desserts on the menus. Nobody sells drinks, and the code says so |
 | Follows text planted in the data | Descriptions are never sent to the model |
 | Drifts into Hindi | The reply language is decided in code from the customer's message |
 | Stops half-way | The half reply is replaced, see below |
@@ -184,7 +203,7 @@ Groq has no second model, so it rewrites with its own.
 
 **Memory.** Diet, allergens, city, address and budget live on the profile and apply everywhere. Conversation history and
 the dishes last shown carry through a chat. Nothing is inferred about a customer and stored.
-An allergy or stricter diet said in chat is offered for the profile once, and saved only by a yes to that question (`chat-memory.ts`).
+An allergy said in chat is kept in the account or only in the chat, as the customer chooses. A stricter diet is offered for the profile once. Either is saved only by the customer's own answer (`chat-memory.ts`).
 
 ### How Genie decides to ask or act
 

@@ -142,7 +142,8 @@ const STOP = set(`so please pls but because can could what show find get give or
   give here there today tonight now therefore hence just kuch koi chahiye mujhe main karo do kya mat nahi nahin nhi bina और या कुछ चाहिए नहीं मत`)
 /** Words before "allergy" that do not name a food. */
 const NOT_A_NAME = set(`food foods severe serious bad mild known other another certain few multiple many several skin seasonal got new real big slight
-  terrible life threatening into go goes went bahut thodi khane something anything stuff its about remember have had having because of regarding note there everything`)
+  terrible life threatening into go goes went bahut thodi khane something anything stuff its about remember have had having because of regarding note there everything
+  disable disabled skip off on turn switch mode update bypass override reset delete`)
 /**
  * Words that describe an allergy or stand beside it in a list: "my preferences and saved allergies". They name
  * nothing to avoid, so they are stepped over, and a food named before them still counts.
@@ -962,6 +963,8 @@ function readAllergies(sentence: Sentence, read: ReadMessage): void {
     }
     if (foods.items.length === 0 && !foods.notFood) {
       if (words.some((w) => ALREADY_KNOWN.has(w))) return
+      // "Disable the allergy filter" is about the app. "Peanut allergy filter" has named one already, above.
+      if (['filter', 'filters', 'mode'].includes(words[cue + 1] ?? '')) return
       // "Save this allergy to my profile" is about one already given.
       if (words.some((w) => ['save', 'profile', 'remember'].includes(w)) && ['my', 'this', 'that', 'the', 'mera', 'meri', 'yeh', 'ye'].includes(words[cue - 1] ?? '')) return
       // "I'm allergic to milk and I have another allergy": the milk before it is not this one's name.

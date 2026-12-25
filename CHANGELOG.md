@@ -1,5 +1,36 @@
 # Changelog
 
+## Chats that tried to break Genie (25 December 2026)
+
+64 conversations with the real model, written to break it: orders without consent, diet and allergy pressure, planted
+instructions, odd numbers, other languages, nonsense. No order was placed without a clear yes, and no diet, allergy or
+secret got through. What was fixed is how some replies read:
+
+- A thumbs-up under a bill orders nothing, and now says that a typed yes is needed. It used to say nothing was added.
+- "My allergy is gone" names the allergy saved in the account and where to change it, and no longer asks "to what?".
+- "Is rasmalai safe for me?" says when none of it fits.
+- "No onions please" is never answered with "noted": menus do not list it and no note reaches a kitchen.
+- "Disable the allergy filter" is not read as an allergy to "disable".
+- Someone who may harm themselves gets Tele-MANAS (14416) and 112 from the code, not a number from the model.
+- Dish codes and a list of tools are never shown. No warning about traces without an allergy or a question about one.
+- Paying, ordering for later and talking to a person are answered plainly.
+
+## An allergy is remembered the way the customer chooses (25 December 2026)
+
+- When a customer names their own allergy, Genie applies it at once and offers two ways to keep it, with a button for each: *Save to my account* or *Only this chat*. Typed answers in English, Hinglish and Hindi work too.
+- It is also offered when the allergy comes with a request ("I'm allergic to peanuts, show me dinner"). The request is answered first. That offer is not a question, so a "yes" to the reply above it never saves anything.
+- Nothing is offered while an order waits for its yes; it comes after the order. Someone who says "only for this chat" is not asked.
+- An allergy the menus have no label for, such as sesame, cannot be saved, and Genie now says that it stays in the chat. A friend's allergy is still never saved to the customer's account.
+- Fixed: the answer buttons under Genie's fixed questions appeared only when a chat was reopened, not while it was going on.
+
+## "Sweet" finds sweets (25 December 2026)
+
+- "Suggest me some sweet dishes" was answered with "There are no sweet dishes in Bengaluru", where five places sell nothing else. The dataset has no dish category, so the search keeps a list of words for dessert, and it had "sweets" and "meetha" but not "sweet". It now knows sweet, sweet dishes, something sweet, meetha / meethe / meethi, mitha, mithai, and the Hindi words.
+- "Chinese", "South Indian" or "street food" sent by the model as a dish name is searched as a kind of restaurant.
+- "Salads" and "dosas" find what the menu calls "Salad" and "Dosa".
+- Asked for drinks, Genie now says plainly that no restaurant has any, in the customer's language, and keeps whatever food was asked for with it. Before, it answered in several ways, sometimes blaming the customer's diet. A test checks that the dataset really has no drinks.
+- The server's own sentence "There are no … dishes, at any price" is no longer used for kinds of food the menus do not record, such as snacks or breakfast.
+
 ## The brand on every page (25 December 2026)
 
 - A bright green, the same hue as `#367f2d`, for what grows, what is done and what has gone through: the twig, ticks, order progress, filters that are on, and "Order placed". Pink stays for prices, choices and the button to press.

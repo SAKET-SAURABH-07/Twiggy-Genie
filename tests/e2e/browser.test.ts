@@ -2385,3 +2385,49 @@ test('screens: an Add button that stays says so with a tick, and only when the d
 test('nothing above logged a browser error or broke the content security policy', () => {
   assert.deepEqual(problems, [])
 })
+
+test('Genie: an allergy can be saved to the account or kept to this chat, with a button for each, beside the dishes', async () => {
+  const token = await newUser()
+  const page = await openPage(token, 320, 720)
+  const say = async (text: string) => { await page.getByLabel('Message Genie').fill(text); await page.getByRole('button', { name: 'Send' }).click() }
+  const save = page.getByRole('button', { name: 'Save to my account' })
+  const chatOnly = page.getByRole('button', { name: 'Only this chat' })
+  const saved = async () => (await api('/api/me', token)).profile.allergens
+  // Said on its own: asked at once, while the chat is going on.
+  await page.goto(`${base}#/genie`)
+  await say("I'm allergic to peanuts")
+  await chatOnly.waitFor()
+  assert.equal(await save.count(), 1)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'both fit a small phone')
+  await chatOnly.click()
+  await page.getByText('OK, only for this chat.').last().waitFor()
+  await save.waitFor({ state: 'detached' })
+  assert.deepEqual(await saved(), [])
+  // Said with a request: the dishes come first and stay usable, and the choice is below them.
+  script = ({ outputs }) => {
+    if (outputs.length === 0) return { tools: [{ name: 'get_menu', args: { restaurantId: 'R058' } }] }
+    const d = outputs[0].items[0]
+    return { text: `**${d.name}** at ${outputs[0].restaurant.name}: ₹${Number(d.price)}, about ${d.etaMinutes} min. Would you like it?` }
+  }
+  await say("I'm allergic to milk, what do they have?")
+  await page.locator('.suggestion').first().waitFor()
+  await save.waitFor()
+  const [card, choice] = [await page.locator('.suggestion').last().boundingBox(), await save.boundingBox()]
+  assert.ok(choice!.y >= card!.y + card!.height, 'the choice is under the dishes')
+  assert.equal(await page.locator('.trace').filter({ hasText: 'profile_question' }).count(), 0)
+  await page.locator('.suggestion').first().getByRole('button', { name: /^Add / }).click()
+  await page.locator('.suggestion .stepper').first().waitFor()
+  // Leaving and coming back keeps the open question.
+  const chat = page.url()
+  await page.goto(`${base}#/explore`)
+  await page.goto(chat)
+  await save.waitFor()
+  await save.focus()
+  await page.keyboard.press('Enter')
+  await page.getByText('Your profile now says to avoid dairy').last().waitFor()
+  assert.equal(await save.count(), 0)
+  assert.deepEqual(await saved(), ['dairy'])
+  await page.goto(`${base}#/account`)
+  assert.deepEqual([await page.getByLabel('Dairy').isChecked(), await page.getByLabel('Peanut').isChecked()], [true, false])
+  await page.context().close()
+})

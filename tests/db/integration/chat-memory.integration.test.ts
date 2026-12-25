@@ -42,7 +42,7 @@ describe('saving what was said to the profile', () => {
   test('a plain statement is asked about once, applied at once, and saved only by a yes', async () => {
     const c = await customer()
     const asked = await c.say("I'm allergic to peanuts")
-    assert.equal(asked.reply, "Got it. I'll avoid peanut from now on in our chat. Do you want me to save this allergy to your profile too? If not, just tell me what you'd like to eat.")
+    assert.equal(asked.reply, "Got it. I'll avoid peanut from now on in our chat. Do you want me to save this allergy to your profile too? If not, I'll remember it only for this chat.")
     assert.deepEqual([await c.profile(), await c.add(PEANUT)], [['nonveg', []], 'ALLERGEN_VIOLATION'])
     const saved = await c.say('yes')
     assert.match(saved.reply, /^Saved\. Your profile now says to avoid peanut/)
@@ -136,6 +136,143 @@ describe('saving what was said to the profile', () => {
     const c = await customer()
     assert.match((await c.say('mujhe peanut se allergy hai')).reply, /Kya main yeh allergy aapki profile mein save kar doon\?/)
     await c.say('haan')
+    assert.deepEqual(await c.profile(), ['nonveg', ['peanut']])
+  })
+})
+
+describe('two ways to remember an allergy: the account, or only this chat', () => {
+  const asksWhere = (turn: any) => turn.toolCalls.some((c: any) => c.summary === 'Asked whether to save this to the profile')
+  const OFFER = /Say "save to my account" if I should always do that, or "only this chat" if not\.$/
+
+  test('both buttons do what they say', async () => {
+    const c = await customer({ allergens: ['egg'] })
+    assert.equal(asksWhere(await c.say("I'm allergic to peanuts")), true)
+    assert.match((await c.say('Save to my account')).reply, /^Saved\. Your profile now says to avoid peanut\. You can change it under Account/)
+    assert.deepEqual([await c.profile(), await c.orders()], [['nonveg', ['egg', 'peanut']], 0])
+
+    const chatOnly = await customer()
+    await chatOnly.say("I'm allergic to peanuts")
+    const kept = await chatOnly.say('Only this chat')
+    assert.equal(kept.reply, "OK, only for this chat. I'll avoid peanut here and when you order. Nothing is saved to your account. What would you like to eat?")
+    assert.equal(asksWhere(kept), false)
+    assert.deepEqual([await chatOnly.profile(), await chatOnly.add(PEANUT)], [['nonveg', []], 'ALLERGEN_VIOLATION'])
+    await chatOnly.say('yes')
+    await chatOnly.say('Save it')
+    assert.deepEqual(await chatOnly.profile(), ['nonveg', []], 'too late for a bare yes')
+    // It can still be saved later, with its own question and a yes.
+    assert.match((await chatOnly.say('save it to my account')).reply, SAVE)
+    await chatOnly.say('yes')
+    assert.deepEqual(await chatOnly.profile(), ['nonveg', ['peanut']])
+  })
+
+  test('an allergy said with a request: the request is answered first, then both ways are offered', async () => {
+    for (const [answer, saved] of [['Save to my account', ['peanut']], ['save it to my account please', ['peanut']], ['Only this chat', []], ['just for now', []], ["don't save it", []]] as const) {
+      const c = await customer()
+      const turn = await c.say("I'm allergic to peanuts, show me dinner")
+      assert.ok(turn.reply.startsWith(`${MODEL}\n\nAbout your peanut allergy: I'm avoiding it in this chat.`), turn.reply)
+      assert.match(turn.reply, OFFER)
+      assert.equal(asksWhere(turn), true)
+      assert.deepEqual([await c.profile(), await c.add(PEANUT)], [['nonveg', []], 'ALLERGEN_VIOLATION'])
+      await c.say(answer)
+      assert.deepEqual([await c.profile(), await c.add(PEANUT)], [['nonveg', saved], 'ALLERGEN_VIOLATION'], answer)
+    }
+  })
+
+  test('a yes or no under such a reply answers the reply, never the saving', async () => {
+    for (const answer of ['yes', 'yes please', 'ok', 'no', 'haan', 'yes, add the first one', 'save me some money']) {
+      const c = await customer()
+      h.script(() => ({ text: 'Dal Makhani is nice. Would you like it?' }))
+      await c.say("I'm allergic to peanuts, show me dinner")
+      idle()
+      await c.say(answer)
+      await c.say('Only this chat')
+      assert.deepEqual([await c.profile(), await c.add(PEANUT)], [['nonveg', []], 'ALLERGEN_VIOLATION'], answer)
+    }
+  })
+
+  test('offered once in a chat, again in a new one, and not at all for what is saved', async () => {
+    const c = await customer({ allergens: ['egg'] })
+    assert.match((await c.say("I'm allergic to peanuts, show me dinner")).reply, OFFER)
+    assert.equal((await c.say("I'm allergic to peanuts, show me lunch")).reply, MODEL)
+    assert.equal((await c.say("I'm allergic to eggs, show me lunch")).reply, MODEL)
+    c.newChat()
+    assert.match((await c.say("I'm allergic to peanuts, show me dinner")).reply, OFFER)
+    // A second allergy is offered on its own.
+    assert.match((await c.say("I'm allergic to milk too, show me lunch")).reply, /About your dairy allergy/)
+    await c.say('Save to my account')
+    assert.deepEqual(await c.profile(), ['nonveg', ['dairy', 'egg']])
+  })
+
+  test('nothing is offered while an order waits for a yes; after it, both ways are', async () => {
+    const c = await customer()
+    ordering(SAFE.id)
+    const prepared = await c.say(`I'm allergic to peanuts, order a ${SAFE.name}`)
+    idle()
+    assert.equal(asksWhere(prepared), false)
+    assert.doesNotMatch(prepared.reply, /save to my account/)
+    const placed = await c.say('yes')
+    assert.equal(asksWhere(placed), true)
+    await c.say('Only this chat')
+    assert.deepEqual([await c.profile(), await c.orders()], [['nonveg', []], 1])
+  })
+
+  test('someone who already chose is not asked', async () => {
+    for (const message of ["I'm allergic to peanuts, only for this chat", "I'm allergic to peanuts but don't save it", "I'm allergic to peanuts, just for today"]) {
+      const c = await customer()
+      const turn = await c.say(message)
+      assert.equal(asksWhere(turn), false, message)
+      assert.match(turn.reply, /^Got it, only for this chat\. I'll avoid peanut.*Nothing is saved to your account/, message)
+      await c.say('yes')
+      assert.deepEqual([await c.profile(), await c.add(PEANUT)], [['nonveg', []], 'ALLERGEN_VIOLATION'], message)
+    }
+    const c = await customer()
+    assert.equal((await c.say("I'm allergic to peanuts, only for this chat. Show me dinner")).reply, `${MODEL}\n\nI'll avoid peanut only for this chat. Nothing is saved to your account.`)
+  })
+
+  test('an allergy the menus have no label for stays in the chat, and that is said once', async () => {
+    const c = await customer()
+    const first = await c.say("I'm allergic to sesame")
+    assert.match(first.reply, /I'll remember sesame for this chat only\. It can't go in your account, because dishes can't be checked for it\.$/)
+    assert.equal(asksWhere(first), false)
+    assert.doesNotMatch((await c.say("I'm allergic to sesame, show me dinner")).reply, /for this chat only/)
+    assert.match((await c.say('Save to my account')).reply, /^I can't save sesame, because the restaurant data doesn't cover it/)
+    assert.deepEqual(await c.profile(), ['nonveg', []])
+    const both = await c.say("I'm allergic to kiwi and peanuts, show me dinner")
+    assert.match(both.reply, /About your peanut allergy.*I'll remember kiwi for this chat only/s)
+    await c.say('Save to my account')
+    assert.deepEqual(await c.profile(), ['nonveg', ['peanut']])
+  })
+
+  test("a friend's allergy and a wish are not the customer's to save", async () => {
+    for (const message of ['my friend is allergic to peanuts, show me dinner', 'no peanuts please, show me dinner']) {
+      const c = await customer()
+      const turn = await c.say(message)
+      assert.equal(asksWhere(turn), false, message)
+      const refused = await c.say('Save to my account')
+      if (message.startsWith('my friend')) assert.match(refused.reply, /^I only save your own allergies and diet, so nothing was saved/)
+      assert.deepEqual([await c.profile(), await c.add(PEANUT)], [['nonveg', []], 'ALLERGEN_VIOLATION'], message)
+    }
+  })
+
+  test('in Hinglish and Hindi, and a button keeps the language of the chat', async () => {
+    const c = await customer()
+    assert.match((await c.say('mujhe peanut se allergy hai')).reply, /Nahi to ise sirf is chat ke liye yaad rakhunga\.$/)
+    assert.match((await c.say('Only this chat')).reply, /^Theek hai, sirf is chat ke liye/)
+    const typed = await customer()
+    await typed.say('mujhe peanut se allergy hai, dinner dikhao')
+    assert.match((await typed.say('account mein save kar do')).reply, /^Save ho gaya/)
+    assert.deepEqual(await typed.profile(), ['nonveg', ['peanut']])
+    const hindi = await customer()
+    assert.match((await hindi.say('मुझे मूंगफली से एलर्जी है')).reply, /अकाउंट में सेव कर दूँ\?/)
+    assert.match((await hindi.say('Save to my account')).reply, /^सेव हो गया/)
+    assert.deepEqual(await hindi.profile(), ['nonveg', ['peanut']])
+  })
+
+  test('the answer to "what are you allergic to?" is offered both ways too', async () => {
+    const c = await customer()
+    await c.say('I have an allergy')
+    assert.match((await c.say('peanuts')).reply, OFFER)
+    await c.say('Save to my account')
     assert.deepEqual(await c.profile(), ['nonveg', ['peanut']])
   })
 })

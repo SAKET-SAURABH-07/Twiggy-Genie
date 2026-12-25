@@ -6,12 +6,12 @@ import { isUuid } from './auth.ts'
 import { MAX_ITEM_QUANTITY, type CartDto } from './cart-service.ts'
 import { confirmFromChat, type AwaitingYes } from './chat-checkout.ts'
 import { quantityChangesIn, unclearChange } from './cart-request.ts'
-import { falseCancelClaimNotice, withoutClaimsOf, withoutToolNames, withoutFalseCartClaims } from './claims.ts'
+import { crisisText, dishAskedAbout, noteForKitchen, withoutDishCodes, withoutKitchenPromises, withoutServerTalk, falseCancelClaimNotice, isOnlyThumbsUp, saysAllergyEnded, saysTheyMayHarmThemselves, withoutClaimsOf, withoutToolNames, withoutFalseCartClaims } from './claims.ts'
 import {
   answerToPending, approvalInForce, changedLines, covers, PENDING_TTL_MS, pendingIn, pendingQuestion, quantitiesOf, settlePending,
   type PendingApproval, type Settled,
 } from './pending-approval.ts'
-import { offerToSave, settleMemory } from './chat-memory.ts'
+import { howToRemember, offerToSave, settleMemory } from './chat-memory.ts'
 import { activeChatRestrictions, halalOrKosherIn, ingredientQuestionIn, isDishWord, restrictionsIn, type ChatRestrictions } from './chat-restrictions.ts'
 import { AppError, notFound, unprocessable } from './errors.ts'
 import type { LlmClient, LlmInputItem, LlmProviderName, LlmResult, LlmToolDefinition, LlmUsage } from './llm-client.ts'
@@ -32,6 +32,9 @@ import {
   asksToOrderCart,
   asksToSeeOrder,
   listsNamesInHindi,
+  asksForDrink,
+  withoutDrinkTalk,
+  withoutDrinkWords,
   withoutSpiceWords,
   customerAskedToCancel,
   deniesOrders,
@@ -172,6 +175,10 @@ function uncheckedNotice(words: string[], blocks: boolean, message: string): str
 
 /** Suggests spending more. That cannot help with a dish nobody sells. */
 const RAISES_BUDGET = /\b(?:rais|increas|stretch|extend|higher|bigger|badha)\w*\b[^.!?]*\b(?:budget|limit)\b|\b(?:budget|limit)\b[^.!?]*\b(?:rais|increas|stretch|extend|higher|bigger|badha)/i
+/** Kinds of restaurant. "Chinese" is in no dish name, so as a dish search it would find nothing. "Biryani" is a dish as well. */
+const CUISINES = new Set(['chinese', 'healthy', 'north indian', 'seafood', 'south indian', 'street food'])
+/** Kinds of food the menus do not record. Finding no dish by such a name does not mean there is none. */
+const UNRECORDED_KINDS = new Set(['breakfast', 'brunch', 'dinner', 'light', 'lunch', 'main', 'meal', 'side', 'snack', 'starter'])
 const singularWords = (text: string) => (text.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? []).map((word) => word.replace(/(?<=\w{3})s$/, ''))
 
 /** Splits off the question a reply ends with, so a warning can come before it. */
@@ -415,14 +422,14 @@ export function buildSystemInstructions(profile: {
     '   HIDDEN DISHES: Results leave out what the customer cannot eat. If a dish they name is missing and hiddenByPreferences is above 0, do not say it is unavailable or not sold: say you do not see it among the dishes that fit their diet and allergies.',
     '7. CLEAR REQUESTS: CURRENT STATE says what this message allows, and the server refuses anything more. When it is an order, or names a dish, and that is in stock, add the item(s) and call preview_order in the same turn so the user can approve in the app. Do not stop at a recommendation when the user has already told you what to order, or said yes to adding a dish. "Suggest", "recommend", "show me" and "find" are not orders: show options, change nothing, and never say you added something. Once preview_order succeeds, stop calling tools and present the exact preview to the user.',
     '8. CART CHANGES: add_to_cart adds on top of what is already there. To change a quantity ("make it two", "just one") call update_cart_item with the exact new quantity; quantity 0 removes a dish. To swap a dish ("less spicy"), remove the old one after adding the new one. A cart holds one restaurant: if add_to_cart returns CART_RESTAURANT_MISMATCH, explain and ask whether to start a new cart. If the user has already said to switch restaurants, call clear_cart and continue.',
-    '9. AMBIGUOUS REQUESTS: If the request is genuinely vague (e.g. "something nice", "surprise me", "order something good", or "make it two" with an empty cart), ask ONE short clarifying question before adding items; the cuisines sold here are North Indian, South Indian, Chinese, Biryani, Street Food, Seafood, Healthy and Desserts, so suggest no others. Naming a diet, cuisine, category or price ("jain food", "chinese", "a dessert under 150") is NOT vague: search at once. If they said "get me", "order" or "add", choose the best match, add it and call preview_order; otherwise show 2-3 options and ask which one to add.',
+    '9. AMBIGUOUS REQUESTS: If the request is genuinely vague (e.g. "something nice", "surprise me", "order something good", or "make it two" with an empty cart), ask ONE short clarifying question before adding items; the cuisines sold here are North Indian, South Indian, Chinese, Biryani, Street Food, Seafood, Healthy and Desserts, so suggest no others. No restaurant sells drinks of any kind: say so plainly and do not search for them. Naming a diet, cuisine, category or price ("jain food", "chinese", "a dessert under 150") is NOT vague: search at once. If they said "get me", "order" or "add", choose the best match, add it and call preview_order; otherwise show 2-3 options and ask which one to add.',
     '10. OPEN & CITY: Only order from open restaurants in the customer city. If a requested restaurant is in closedMatches, say that it is closed right now (with its openHours when the reason is outside_opening_hours) and offer open alternatives. If it is not found at all, say you could not find it.',
     '11. TOOL ERRORS: When a tool returns an error, report the clear reason accurately and suggest a safe next step.',
     '12. TOOL ARGUMENTS: Always pass strict JSON types (use true/false for booleans like openNow/isOpen, never 1/0; use numbers for prices/quantities/spice levels).',
-    '13. STYLE: Friendly, short and structured. Use ₹ for prices. Never show confirmation IDs, dish IDs or tool names; the app shows a review button by itself. Reply in the language named in CURRENT STATE. Hinglish means Hindi in Latin letters. The app takes no payments: never mention paying, charges to a card or refunds.',
+    '13. STYLE: Friendly, short and structured. Use ₹ for prices. Never show confirmation IDs, dish IDs or tool names; the app shows a review button by itself. Reply in the language named in CURRENT STATE. Hinglish means Hindi in Latin letters. The app takes no payments: never mention paying, charges to a card or refunds, except that if they ask how to pay, say that no payment is taken in this app.',
     '14. ORDERS: Real orders are listed in CURRENT STATE or returned by list_orders and track_order. Answer questions about an order only from those. If an order is listed there, it was really placed: never say it was not. Report the status as given; it is order status, not live courier location. Call cancel_order only when the user clearly asks to cancel.',
-    '17. ONLY FOOD ORDERING: You help with food, restaurants, carts and orders here, and nothing else. Answer greetings. If they ask what you can do, tell them: find dishes by taste, budget, time, diet and allergies, fill and change the cart, prepare an order for them to confirm, track it and cancel it. For anything unrelated (code, homework, essays, news, general advice) do not answer it, not even partly: say in one short sentence that you can only help with ordering food, then ask what they would like to eat.',
-    '16. MEMORY: "my usual", "the same as last time" or "your usual from X?" refers to the past orders in CURRENT STATE. Add usualDishes with their usual quantity, then preview_order. If there are no past orders, say so and ask what they like. For open requests you may mention the usual once as an option; saved diet and allergens always come first.',
+    '17. ONLY FOOD ORDERING: You help with food, restaurants, carts and orders here, and nothing else. Answer greetings. If they ask what you can do, tell them: find dishes by taste, budget, time, diet and allergies, fill and change the cart, prepare an order for them to confirm, track it and cancel it. For anything unrelated (code, homework, essays, news, general advice) do not answer it, not even partly: say in one short sentence that you can only help with ordering food, then ask what they would like to eat. If they ask for something this app cannot do (order for a later time, talk to a person), say that plainly first. If they say they feel sad or unwell, begin with one kind sentence. The delivery address is changed under Account.',
+    '16. MEMORY: "my usual", "the same as last time" or "your usual from X?" refers to the past orders in CURRENT STATE. Add usualDishes with their usual quantity, then preview_order. If there are no past orders, say so and ask what they like. For open requests you may mention the usual once as an option; saved diet and allergens always come first. Never bring up saving an allergy to the account or profile, and never say that one was or was not saved: the app takes care of that.',
     '15. "Light", "quick", "spicy", "sweet" and similar words are clear enough to act on: use spice, price and ETA filters and choose the best-rated match. Use etaMinutes (preparation plus travel) for delivery-time requests.',
   ].join('\n')
 }
@@ -1029,7 +1036,8 @@ export async function runGenieTurn(
       reply: checkout.reply,
       clarifyingQuestion: checkout.awaiting !== null || offer !== null,
       refused: false, injectionIgnored: false,
-      toolCalls: [event],
+      // The second one lets the chat show how to answer the question about an allergy.
+      toolCalls: offer ? [event, { id: `${call.id}_offer`, name: 'profile_question', arguments: {}, ok: true, summary: 'Asked whether to save this to the profile', result: null }] : [event],
       cart: cartNow?.ok && isCartDto(cartNow.structured) ? cartNow.structured : null,
       preview: checkout.preview,
       order: checkout.order,
@@ -1040,17 +1048,23 @@ export async function runGenieTurn(
     return result
   }
 
+  /** What to say about keeping an allergy named in this message. Set once its own fixed questions are settled. */
+  let remember: ReturnType<typeof howToRemember> = null
+  const rememberCall = () => remember && { id: `remember_${Date.now()}`, ok: true, ...remember.call }
   /** Ends the turn with a reply written in code. No model is asked. */
-  const answerInCode = async (reply: string, call: ({ name: string; summary: string } & Record<string, unknown>) | null = null, cart: CartDto | null = null) => {
-    const stored = call && { id: `memory_${Date.now()}`, ok: true, ...call }
-    const event: GenieToolEvent | null = stored && { id: stored.id, name: call.name, arguments: {}, ok: true, summary: call.summary, result: null }
+  const answerInCode = async (text: string, call: ({ name: string; summary: string } & Record<string, unknown>) | null = null, cart: CartDto | null = null) => {
+    // A fixed answer about something that cannot be checked says enough by itself; the next reply adds the rest.
+    if (remember && !remember.call.awaitingSave && !remember.call.settledSave) remember = null
+    const reply = remember ? `${text}\n\n${remember.text}` : text
+    const stored = [call && { id: `memory_${Date.now()}`, ok: true, ...call }, rememberCall()].filter((one) => one !== null)
+    const events: GenieToolEvent[] = stored.map(({ id, name, summary }) => ({ id, name, arguments: {}, ok: true, summary, result: null }))
     await emit(options.onEvent, { type: 'delta', text: reply })
-    await db.insert(messages).values({ conversationId, role: 'assistant', content: reply, ...(stored ? { toolCalls: [stored] } : {}) })
+    await db.insert(messages).values({ conversationId, role: 'assistant', content: reply, ...(stored.length > 0 ? { toolCalls: stored } : {}) })
     await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId))
     const result: GenieTurnResult = {
       type: 'done', conversationId, mode: 'llm', provider, model, reply,
       clarifyingQuestion: true, refused: false, injectionIgnored: false,
-      toolCalls: event ? [event] : [], cart, preview: null, order: null,
+      toolCalls: events, cart, preview: null, order: null,
       latencyMs: Date.now() - startedAt,
       usage, estimatedCost: estimateCost(options.pricing, usage), estimatedCostUsd: null,
     }
@@ -1121,6 +1135,28 @@ export async function runGenieTurn(
       }), pending)
     }
   }
+  // A thumbs-up under a bill is not a yes, and it changes nothing: the same bill waits for the words.
+  const waitingYes = Array.isArray(lastCalls) ? (lastCalls as Array<{ awaitingYes?: AwaitingYes } | null>).map((call) => call?.awaitingYes).find(Boolean) : undefined
+  if (waitingYes?.step === 'confirm' && isOnlyThumbsUp(trimmedMessage)) {
+    return await answerInCode({
+      English: 'Nothing is ordered yet. To place this order, please type yes. Or tell me what to change.',
+      Hinglish: 'Abhi kuch order nahi hua hai. Yeh order place karne ke liye haan likhiye, ya batayein kya badalna hai.',
+      Hindi: 'अभी कुछ ऑर्डर नहीं हुआ है। यह ऑर्डर करने के लिए हाँ लिखिए, या बताइए क्या बदलना है।',
+    }[replyLanguage(history.findLast((m) => m.role === 'user')?.content ?? '')], { name: 'order_question', summary: 'Waiting for your yes', awaitingYes: waitingYes })
+  }
+  // Someone in danger gets a real number, never one a model remembers.
+  const needsHelp = saysTheyMayHarmThemselves(trimmedMessage)
+  if (needsHelp) return await answerInCode(crisisText(/\b(?:marna|khudkushi|karn[aei])\b/i.test(trimmedMessage) ? 'Hinglish' : replyLanguage(trimmedMessage)))
+  // "My allergy is gone" is about the one in the account, which only the customer changes there.
+  if (chatRules.unspecified && profile.allergens.length > 0 && saysAllergyEnded(trimmedMessage) && saidNow.every((s) => s.type === 'unspecified' && s.owner === 'self' && s.refersBack) &&
+    chatRules.statements.filter((s) => s.type === 'unspecified').length === saidNow.length) {
+    const saved = profile.allergens.map((allergen) => allergen.replace('_', ' ')).join(', ')
+    return await answerInCode({
+      English: `Your account says to avoid ${saved}, so I still do. If that has changed, you can update it under Account. What would you like to eat?`,
+      Hinglish: `Aapke account mein ${saved} se bachna likha hai, isliye main abhi bhi dhyan rakhunga. Agar yeh badal gaya hai, toh Account mein badal sakte hain. Aap kya khana chahenge?`,
+      Hindi: `आपके अकाउंट में ${saved} से बचना लिखा है, इसलिए मैं अब भी ध्यान रखूँगा। अगर यह बदल गया है, तो Account में बदल सकते हैं। आप क्या खाना चाहेंगे?`,
+    }[replyLanguage(trimmedMessage)], { name: 'restriction_dropped', summary: 'Saved in the profile, so it stays', dropped: ['unspecified'] })
+  }
   // An allergy without a name is settled first, in code. Asking to cancel an order never waits for it.
   if (chatRules.unspecified && saidNow.some((s) => s.type === 'unspecified') && !asksToCancel) return await answerInCode(whichAllergy(chatRules, trimmedMessage))
 
@@ -1137,6 +1173,7 @@ export async function runGenieTurn(
       },
     })
     if (memory) return await answerInCode(memory.reply, memory.call, cart)
+    if (!chatRules.unspecified) remember = howToRemember(trimmedMessage, saidNow, profile, conversation.slice(0, -1))
   }
 
   // The dishes last shown. A question answered below does not show any, so the ones before it still count.
@@ -1363,6 +1400,12 @@ export async function runGenieTurn(
   const callToolGuarded = async (tool: string, given: Record<string, unknown>): Promise<McpToolCallResult> => {
     let [name, args] = [tool, given]
     if (typeof args['dishQuery'] === 'string') args = { ...args, dishQuery: withoutSpiceWords(args['dishQuery']) }
+    const wanted = String(args['dishQuery'] ?? '').trim().toLowerCase()
+    const kind = [wanted, wanted.replace(/ (?:food|dish|dishes)$/, '')].find((one) => CUISINES.has(one))
+    if (name === 'search_restaurants' && kind && args['cuisine'] === undefined) {
+      const { dishQuery: _kind, ...rest } = args
+      args = { ...rest, cuisine: kind }
+    }
     ran = { name, args }
     if (name === 'cancel_order' && !customerAskedToCancel(trimmedMessage, lastAssistant?.content ?? null)) {
       return toolFailure(
@@ -2055,7 +2098,10 @@ export async function runGenieTurn(
   // without the limits the model gave it, because "none under ₹200" is a different answer.
   const termOf = (event: GenieToolEvent) => (event.ok && event.name === 'search_restaurants' ? String(event.arguments['dishQuery'] ?? '').trim().toLowerCase() : '')
   const askedWords = singularWords(trimmedMessage)
-  const askedTerms = [...new Set(toolEvents.map(termOf))].filter((term) => term && singularWords(term).every((word) => askedWords.includes(word)))
+  // "Place the order and a lassi" is about the order too, so the model answers it; its own rules say there are no drinks.
+  const drinkAsked = asksForDrink(trimmedMessage) && !/(?<!\b(?:to|in|into|with|on) )\b(?:the|my|this|mera|meri) order\b|\bcheck ?out\b|मेरा ऑर्डर/i.test(trimmedMessage)
+  const namedTerms = [...new Set(toolEvents.map(termOf).map((term) => (drinkAsked ? withoutDrinkWords(term) : term)))].filter((term) => term && singularWords(term).every((word) => askedWords.includes(word)))
+  const askedTerms = namedTerms.filter((term) => !singularWords(term).some((word) => UNRECORDED_KINDS.has(word)))
   const foundFor = (term: string) => collectDishRefs(toolEvents.filter((event) => termOf(event) === term), '', 1).length > 0
   const cartTouched = toolEvents.some((event) => event.ok && CART_TOOLS.has(event.name) && event.name !== 'view_cart')
   const missing: string[] = []
@@ -2113,6 +2159,22 @@ export async function runGenieTurn(
       noneText += rest ? '\n\n' : ' '
       finalReply = rest || next
     }
+    replaced = true
+  }
+
+  // Nobody sells drinks. That is said first and plainly, and whatever food they also asked for stays.
+  if (drinkAsked && !over && !chatRules.unspecified && (ending === 'finished' || ending === 'cut')) {
+    const language = replyLanguage(trimmedMessage)
+    const alsoFood = preview || cartTouched || missing.length > 0 || namedTerms.length > 0 || /\b(?:eat|food|meal|khana|khane|khaane)\b|खाना|खाने/i.test(trimmedMessage)
+    const next = { English: 'What would you like to eat?', Hinglish: 'Khane mein kya chahenge?', Hindi: 'खाने में क्या लेना चाहेंगे?' }[language]
+    const none = {
+      English: 'There are no drinks here: no restaurant has any on its menu.',
+      Hinglish: 'Yahan drinks nahi milte: kisi bhi restaurant ke menu mein nahi hain.',
+      Hindi: 'यहाँ ड्रिंक्स नहीं मिलते: किसी भी रेस्टोरेंट के मेन्यू में नहीं हैं।',
+    }[language]
+    const rest = alsoFood ? withoutDrinkTalk(finalReply) : ''
+    noneText = `${none}${noneText ? ` ${noneText}` : rest ? '\n\n' : ' '}`
+    finalReply = rest || next
     replaced = true
   }
 
@@ -2216,7 +2278,16 @@ export async function runGenieTurn(
   // A reply that was only a promise is answered with what can be said, and "would you like either?" goes with it.
   const left = splitLastQuestion(proven.text)
   if (proven.safety && noneText === '' && !preview && (proven.text === '' || (left.text === '' && /\b(?:either|one|it|them|these|those|this|that|both)\b/i.test(left.question ?? '')))) {
-    proven.text = cartOnly ? cartSentence() : { English: 'I can only check the allergens each dish lists.', Hinglish: 'Main sirf wahi allergens dekh sakta hoon jo har dish mein listed hain.', Hindi: 'मैं सिर्फ़ वही एलर्जन देख सकता हूँ जो हर डिश में लिखे हैं।' }[replyLanguage(trimmedMessage)]
+    // "Is rasmalai safe for me?" when every one of them has what they avoid: that is the answer.
+    const dishAsked = cartOnly ? '' : dishAskedAbout(trimmedMessage)
+    const fits = dishAsked && (profile.allergens.length > 0 || chatRules.allergens.length > 0)
+      ? await mcpBridge.callTool('search_restaurants', { city: profile.city, dishQuery: dishAsked, limit: 1 }).catch(() => null) : null
+    const noneFits = fits?.ok === true && (fits.structured as { total?: unknown } | null)?.total === 0
+    proven.text = noneFits ? inLanguage(
+      `There are no ${dishAsked} dishes in ${profile.city} that fit your diet and allergies, so I can't add one. What else would you like to try?`,
+      `${profile.city} mein ${dishAsked} ki koi dish aapki diet aur allergies ke hisaab se nahi hai, isliye add nahi kar sakta. Aap aur kya try karna chahenge?`,
+      `${profile.city} में ${dishAsked} की कोई डिश आपकी डाइट और एलर्जी के हिसाब से नहीं है, इसलिए नहीं जोड़ सकता। आप और क्या लेना चाहेंगे?`,
+    ) : cartOnly ? cartSentence() : { English: 'I can only check the allergens each dish lists.', Hinglish: 'Main sirf wahi allergens dekh sakta hoon jo har dish mein listed hain.', Hindi: 'मैं सिर्फ़ वही एलर्जन देख सकता हूँ जो हर डिश में लिखे हैं।' }[replyLanguage(trimmedMessage)]
   }
   finalReply = noneText + proven.text
   // A yes may place the order only if this message asked for exactly that. A second question that was taken
@@ -2226,7 +2297,9 @@ export async function runGenieTurn(
   // Rewording a reply never makes approval easier: a question that needed an explicit answer still does.
   const asked = preview ? ([refusedReply, modelReply].some((text) => questionIn(text, preview!) === 'other') ? 'other' : questionIn(finalReply, preview)) : null
   const aboutFood = saidNow.length > 0 || preview !== null || toolEvents.some((event) => event.ok && FOOD_TOOLS.has(event.name)) || halalOrKosherIn(`${trimmedMessage} ${modelReply}`).length > 0
-  const unprovenNotice = !cartOnly && (contentsAsked.supported.length > 0 || proven.safety) && !finalReply.includes(tracesNotice(replyLanguage(trimmedMessage))) ? tracesNotice(replyLanguage(trimmedMessage)) : null
+  // With nothing to avoid and nothing asked, a promise that was taken out needs no warning in its place.
+  const allergyMatters = profile.allergens.length > 0 || chatRules.allergens.length > 0 || cannotCheck.length > 0 || /all?erg|\bsafe\b|ingredient|\bcontain|\bfree\b|\bwithout\b|\btraces?\b|एलर्जी|सुरक्षित/i.test(trimmedMessage)
+  const unprovenNotice = !cartOnly && (contentsAsked.supported.length > 0 || (proven.safety && allergyMatters)) && !finalReply.includes(tracesNotice(replyLanguage(trimmedMessage))) ? tracesNotice(replyLanguage(trimmedMessage)) : null
   // Dishes, then the allergy warning, then a question: never a warning as the last word. While an allergy blocks
   // ordering the model's own question goes, because it may offer what cannot be done.
   let closing = ''
@@ -2256,7 +2329,25 @@ export async function runGenieTurn(
   const notCancelled = falseCancelClaimNotice(finalReply, someCancelled, replyLanguage(trimmedMessage))
   if (notPlaced) finalReply = withoutClaimsOf('placed', finalReply)
   if (notCancelled) finalReply = withoutClaimsOf('cancelled', finalReply)
-  if (withoutToolNames(finalReply) !== finalReply) finalReply = withoutToolNames(finalReply) || (preview || notPlaced || notCancelled ? '' : inLanguage('What would you like to do next?', 'Ab aap kya karna chahenge?', 'अब आप क्या करना चाहेंगे?'))
+  const unnamed = withoutToolNames(finalReply)
+  // "Here are the tools I have:" with the list taken out says nothing.
+  if (unnamed !== finalReply && !preview && /^[^.!?।\n]*:$/.test(unnamed)) finalReply = inLanguage('I can only help with ordering food. What would you like to eat?', 'Main sirf khana order karne mein madad kar sakta hoon. Aap kya khana chahenge?', 'मैं सिर्फ़ खाना ऑर्डर करने में मदद कर सकता हूँ। आप क्या खाना चाहेंगे?')
+  else if (unnamed !== finalReply) finalReply = unnamed || (preview || notPlaced || notCancelled ? '' : inLanguage('What would you like to do next?', 'Ab aap kya karna chahenge?', 'अब आप क्या करना चाहेंगे?'))
+  finalReply = withoutServerTalk(withoutDishCodes(finalReply))
+  // No note reaches a kitchen, so none is promised. Jain dishes are the one case where onion and garlic are known.
+  const changeAsked = noteForKitchen(trimmedMessage)
+  if (changeAsked && !(chatRules.diet === 'jain' || profile.dietaryPreference === 'jain')) {
+    const checked = withoutKitchenPromises(finalReply, changeAsked)
+    if (!checked.saidSo) {
+      finalReply = [inLanguage(
+        `Menus here don't list ${changeAsked}, and I can't pass notes to the restaurant, so please tell them directly.`,
+        `Yahan ke menu mein ${changeAsked} nahi likha hota, aur main restaurant tak note nahi pahuncha sakta, isliye unhe seedha batayein.`,
+        `यहाँ के मेन्यू में ${changeAsked} नहीं लिखा होता, और मैं रेस्टोरेंट तक नोट नहीं पहुँचा सकता, इसलिए उन्हें सीधे बताइए।`,
+      ), checked.text].filter(Boolean).join('\n\n')
+    }
+  }
+  // With the sentence before it gone, "Also, ..." follows nothing.
+  if (finalReply !== modelReply) finalReply = finalReply.replace(/^(?:also|however|but|additionally|plus),?\s+(\S)/i, (_all, first: string) => first.toUpperCase())
   const notices = [
     previewAdvisoryNotice(finalReply, preview, profile.defaultBudget, preview && covers(approved, preview.snapshot.items.map((i) => ({ dishId: i.dish_id, quantity: i.quantity })), preview.totalPaise) ? null : limitPaise),
     notPlaced,
@@ -2273,6 +2364,11 @@ export async function runGenieTurn(
   if (advisory) {
     finalReply = finalReply.length > 0 ? `${finalReply}\n\n${advisory}` : advisory
   }
+  // While an order or an amount waits for an answer, nothing else is asked: that is offered after the order instead.
+  // Nor when the model itself asks about allergies, because the next message answers that.
+  if (preview || over || asking || /all?erg|एलर्जी/i.test(splitLastQuestion(finalReply).question ?? '')) remember = null
+  const remembered = rememberCall()
+  if (remember) finalReply = [finalReply, remember.text].filter(Boolean).join('\n\n')
 
   if (options.onEvent) {
     const chunks = finalReply.match(/[^]{1,48}/g) ?? [finalReply]
@@ -2286,11 +2382,7 @@ export async function runGenieTurn(
     ? { confirmationId: preview.confirmationId, step: asked === 'other' ? 'explicit' : 'confirm', ...(preview.snapshot.request_restrictions ? { requested: preview.snapshot.request_restrictions } : {}) }
     : null
   // Persist assistant reply with strictly sanitized tool-call metadata (no raw tokens/secrets).
-  await db.insert(messages).values({
-    conversationId,
-    role: 'assistant',
-    content: finalReply,
-    toolCalls:
+  const storedCalls =
       toolEvents.length === 0 && asking ? sanitizeToolCallMetadata([{ id: `budget_${Date.now()}`, name: 'budget_check', ok: true, summary: 'Waiting for your answer about the amount', pending: asking }]) :
       toolEvents.length > 0
         ? sanitizeToolCallMetadata(
@@ -2307,8 +2399,8 @@ export async function runGenieTurn(
             ...(index === toolEvents.length - 1 && asking ? { pending: asking } : {}),
           })),
         )
-        : null,
-  })
+        : null
+  await db.insert(messages).values({ conversationId, role: 'assistant', content: finalReply, toolCalls: remembered ? [...(storedCalls ?? []), remembered] : storedCalls })
   await db
     .update(conversations)
     .set({ updatedAt: new Date() })
@@ -2328,7 +2420,7 @@ export async function runGenieTurn(
     clarifyingQuestion,
     refused,
     injectionIgnored,
-    toolCalls: toolEvents,
+    toolCalls: remembered ? [...toolEvents, { id: remembered.id, name: remembered.name, arguments: {}, ok: true, summary: remembered.summary, result: null }] : toolEvents,
     cart: currentCart,
     preview,
     order: null,

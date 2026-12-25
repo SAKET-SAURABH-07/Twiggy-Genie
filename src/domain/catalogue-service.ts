@@ -175,7 +175,7 @@ export function escapeLike(value: string): string {
 }
 
 const searchTokens = (value: string | undefined) =>
-  (value ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  (value ?? '').toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean)
 
 /** Word-order independent: "biryani chicken" finds "Hyderabadi Chicken Biryani". */
 const matchesTokens = (text: string, tokens: string[]) => {
@@ -183,14 +183,22 @@ const matchesTokens = (text: string, tokens: string[]) => {
   return tokens.every((token) => haystack.includes(token))
 }
 
-/** The dataset has no dish category, and people do search for "dessert". */
+/** The dataset has no dish category, and people do search for "dessert" or "something sweet". No dish has these words in its name. */
 const DESSERTS = ['Chocolate Brownie', 'Fruit Custard', 'Gulab Jamun', 'Peanut Chikki', 'Rasmalai']
-const DESSERT_WORDS = new Set(['dessert', 'desserts', 'sweets', 'mithai', 'meetha'])
+const DESSERT_WORDS = new Set([
+  'dessert', 'desserts', 'sweet', 'sweets', 'meetha', 'meethe', 'meethi', 'mitha', 'mithe', 'mithi', 'mithai', 'mithaiyan',
+  'मीठा', 'मीठे', 'मीठी', 'मिठाई', 'मिठाइयाँ', 'मिठाइयां', 'डेज़र्ट', 'डेजर्ट', 'स्वीट', 'स्वीट्स',
+])
+/** Words around it that name no food: "sweet dishes", "kuch meetha". */
+const DESSERT_FILLER = new Set(['dish', 'dishes', 'food', 'foods', 'item', 'items', 'something', 'some', 'kuch', 'कुछ'])
 
 function dishMatches(name: string, tokens: string[]): boolean {
-  const words = tokens.filter((token) => !DESSERT_WORDS.has(token))
-  if (words.length < tokens.length && !DESSERTS.some((dessert) => name.startsWith(dessert))) return false
-  return matchesTokens(name, words)
+  const dessert = tokens.some((token) => DESSERT_WORDS.has(token))
+  if (dessert && !DESSERTS.some((one) => name.startsWith(one))) return false
+  const words = dessert ? tokens.filter((token) => !DESSERT_WORDS.has(token) && !DESSERT_FILLER.has(token)) : tokens
+  // "salads" and "dosas" are in the menu as "Salad" and "Dosa".
+  const haystack = name.toLowerCase()
+  return words.every((word) => haystack.includes(word) || (word.length > 4 && word.endsWith('s') && haystack.includes(word.slice(0, -1))))
 }
 
 const dishBaseName = (name: string) => name.replace(/ \((Regular|Large|Special|Combo)\)$/, '')

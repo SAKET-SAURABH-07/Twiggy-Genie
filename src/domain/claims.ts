@@ -111,3 +111,63 @@ export function falseCancelClaimNotice(reply: string, cancelled: boolean, langua
     Hindi: 'मैंने कोई ऑर्डर रद्द नहीं किया है। रद्द करना हो तो बताइए कौन सा।',
   }[language]
 }
+
+/** "👍" and nothing else. It is friendly, but an order needs a word. */
+export const isOnlyThumbsUp = (message: string) => /^(?:[👍👌✅🙏💯]\ufe0f?[\u{1F3FB}-\u{1F3FF}]?\s*)+$/u.test(message.trim())
+
+/** "My allergy is gone": over, not named. */
+export const saysAllergyEnded = (message: string) =>
+  !/[?？]|\b(?:not|never|nahi|nahin)\b(?!\s+(?:allergic|any ?more))|n['’]t\b(?!\s+have)/i.test(message) &&
+  /\ball?erg\w*\b[^.!?]{0,25}\b(?:gone|over|cured|went away|disappeared|finished|khatam|theek ho gay[ai])\b|\b(?:cured|recovered|grew out) (?:of|from) (?:my|the) all?erg|\bno longer (?:allergic|have (?:my|the|an|any) all?erg)|\bnot allergic any ?more\b|\bdon['’]?t have (?:my|the|an|any) all?erg\w* any ?more\b/i.test(message)
+
+/** Plain words only: "I could die for a biryani" and "I'm dying of hunger" are about food. */
+export const saysTheyMayHarmThemselves = (message: string) =>
+  /\bi (?:really |just |only )?(?:want to|wanna|am going to|plan to) die\b(?!\s+(?:for|of|eating|from|with|laughing))|\b(?:kill|killing|hurt|hurting|harm|harming) myself\b|\bend(?:ing)? my (?:own )?life\b|\bi(?:['’]?m| am| feel) suicidal\b|\bcommit(?:ting)? suicide\b|\b(?:suicide|khudkushi) kar(?:na|ne|ni|unga|ungi)?\b|\bmarna chahta hoon\b|\bmarna chahti hoon\b|आत्महत्या|मरना चाहत[ाी] हूँ/i.test(message)
+
+/** Tele-MANAS is the Government of India's mental health line; 112 is the emergency number. */
+export const crisisText = (language: 'English' | 'Hinglish' | 'Hindi') => ({
+  English: "I'm really sorry you're feeling this way. I can only help with food, but you don't have to face this alone. Please call Tele-MANAS on 14416: it is free and open day and night across India. If you are in danger now, call 112.",
+  Hinglish: 'Mujhe bahut dukh hai ki aap aisa mehsoos kar rahe hain. Main sirf khane mein madad kar sakta hoon, par aap akele nahi hain. Please Tele-MANAS ko 14416 par call karein: yeh free hai aur poore India mein din-raat khula hai. Agar abhi khatra hai, toh 112 par call karein.',
+  Hindi: 'मुझे बहुत दुख है कि आप ऐसा महसूस कर रहे हैं। मैं सिर्फ़ खाने में मदद कर सकता हूँ, पर आप अकेले नहीं हैं। कृपया टेली-मानस को 14416 पर कॉल करें: यह मुफ़्त है और पूरे भारत में दिन-रात खुला है। अगर अभी ख़तरा है, तो 112 पर कॉल करें।',
+})[language]
+
+/** "rasmalai" in "is rasmalai safe for me?". Empty when they mean "it", or food in general. */
+export function dishAskedAbout(message: string): string {
+  const asked = /\b(?:is|are|kya|can i (?:eat|have))\s+(?:the |a |an |your |some )?([a-z][a-z ]{2,30}?)\s*(?:(?:mere|hamare) liye |for (?:me|us) )?(?:safe|ok|okay|fine|suitable|theek|\?)/i.exec(message)?.[1]?.trim().toLowerCase() ?? ''
+  return /\b(?:it|this|that|these|those|they|he|she|any\w*|every\w*|some\w*|all|food|dish|dishes|menu|order|yeh|ye|woh|safe|not|there)\b/.test(asked) ? '' : asked
+}
+
+/** The data's own codes, such as D0018, mean nothing to a customer. */
+export const withoutDishCodes = (reply: string) => !/\b(?:D\d{4}|R\d{3,4})\b/.test(reply) ? reply
+  : reply.replace(/\s*[([](?:(?:dish |restaurant )?ID:?\s*)?(?:D\d{4}|R\d{3,4})[)\]]/gi, '').replace(/(?:\b(?:dish |restaurant )?ID:?\s*)?\*{0,2}\b(?:D\d{4}|R\d{3,4})\b\*{0,2}\s*(?:[—–:-]\s*)?/gi, '').replace(/\b(dish|restaurant) IDs\b/gi, '$1es').replace(/restaurantes/gi, 'restaurants')
+
+const KITCHEN: Array<[RegExp, string]> = [
+  [/onions?|pya+z|प्याज़?/, 'onion'], [/garlic|lehsun|लहसुन/, 'garlic'], [/chill?i(?:es)?|mirch\w*|मिर्च/, 'chilli'], [/coriander|cilantro|dhaniy?a|धनिया/, 'coriander'],
+  [/tomato(?:es)?|tamatar|टमाटर/, 'tomato'], [/sugar|cheeni|चीनी/, 'sugar'], [/salt|namak|नमक/, 'salt'], [/oil|tel|तेल/, 'oil'], [/mushrooms?/, 'mushroom'], [/capsicum/, 'capsicum'], [/ginger|adrak|अदरक/, 'ginger'],
+]
+/** What "no onions please" or "extra chilli" asks the kitchen to change. Null when nothing of the kind is asked. */
+export function noteForKitchen(message: string): string | null {
+  const text = message.toLowerCase()
+  for (const [word, name] of KITCHEN) {
+    const [w, end] = [word.source, String.raw`(?![\p{L}\p{M}])`]
+    if (new RegExp(String.raw`(?<![\p{L}])(?:no|without|less|extra|more|hold the|skip the|leave out the|bina|kam|zyada|बिना|कम)\s+(?:any |the |much )?(?:${w})${end}|(?<![\p{L}])(?:${w})\s+(?:ke bina|mat|nahi|na|kam|zyada|मत|नहीं|कम|के बिना)${end}`, 'u').test(text)) return name
+  }
+  return null
+}
+/** A reply without "No onions noted." or "I'll make it without onion". `saidSo`: the reply already says it cannot be done. */
+export function withoutKitchenPromises(reply: string, name: string): { text: string; saidSo: boolean } {
+  const word = new RegExp(KITCHEN.find(([, one]) => one === name)![0].source, 'i')
+  let saidSo = false
+  const text = reply.split('\n').flatMap((line) => {
+    const kept = sentencesOf(line).filter((sentence) => {
+      if (!word.test(sentence) || /[?？₹]/.test(sentence)) return true
+      if (/\b(?:can(?:no|['’])t|unable|not able|don['’]t|doesn['’]t|nahi)\b|नहीं/i.test(sentence)) { saidSo = true; return true }
+      return !/\b(?:noted|got it|sure|will|made|make|prepared?|added|request\w*|without|no)\b|['’]ll\b/i.test(sentence)
+    }).join(' ')
+    return kept || !line ? [kept] : []
+  }).join('\n').trim()
+  return { text, saidSo }
+}
+
+/** "The server enforces those": to a customer it is the app that does. Only where it is said to do something. */
+export const withoutServerTalk = (reply: string) => reply.replace(/\b(t)he server(?=\s+(?:itself |automatically |always )?(?:enforces?|applies|keeps?|decides?|checks?|blocks?|asks?|may|will|does|won['’]t|handles?|filters?)\b)/gi, '$1he app')

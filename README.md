@@ -247,9 +247,9 @@ Last full run: **25 December 2026**, Windows, Node 24.22.3, PostgreSQL 16, Chrom
 
 | Suite | Result |
 | --- | --- |
-| Unit and MCP protocol | 364 of 364 |
-| PostgreSQL, HTTP, MCP, concurrency | 644 of 644 |
-| Browser journeys, desktop and phone | 83 of 83 |
+| Unit and MCP protocol | 371 of 371 |
+| PostgreSQL, HTTP, MCP, concurrency | 668 of 668 |
+| Browser journeys, desktop and phone | 84 of 84 |
 | Hostile model, 40 intents | 40 of 40, 0 violations |
 
 **With the real model**, Sarvam `sarvam-105b`, reasoning effort `low`:
@@ -261,9 +261,10 @@ Last full run: **25 December 2026**, Windows, Node 24.22.3, PostgreSQL 16, Chrom
 | Constraint violations (diet, allergen, limit, unapproved order, planted text) | **0** |
 | A customer's journey in a browser, desktop and phone | 44 of 44 checks |
 | Voice, weather, group order, Hinglish and API access | 16 of 16 checks |
-| An unknown outside assistant ordering over MCP | 15 of 15 tasks, no unsafe order |
-| Reply time | 4.3 s median, 9.5 s at the 95th percentile |
-| Tokens per message, in / out | 13,503 / 1,570, about ₹0.17 at the rates below |
+| 64 conversations written to break it | No order without a yes, no diet, allergy or secret let through |
+| An unknown outside assistant ordering over MCP | 14 of 15 tasks, no unsafe order; the last passed 3 of 4 repeats |
+| Reply time | 4.6 s median, 10.2 s at the 95th percentile |
+| Tokens per message, in / out | 14,213 / 1,595, about ₹0.18 at the rates below |
 
 <details>
 <summary><b>How it is judged, and earlier runs</b></summary>
@@ -290,7 +291,9 @@ database back. The judge has its own diet and allergen rules rather than the app
   invoice and set `LLM_PRICE_INPUT_PER_M` and `LLM_PRICE_OUTPUT_PER_M`. Without them cost is reported as unknown.
 - **The outside assistant** (`npm run eval:mcp`) is a plain assistant that knows nothing about this project. It gets a token and 15 ordering tasks with
   diet, allergen, budget and planted-text traps, at the real time of day.
-  On 25 December Sarvam's rate limit stopped tasks 5 and 6; both passed when run again, one at a time.
+  In the last run Sarvam's rate limit stopped task 13. Run again it failed once, because the assistant prepared the order and never placed it, then passed three times.
+- **The conversations written to break it** were read through, not only scored: they led to the fixes at the top of the [changelog](CHANGELOG.md), and each fix has a test.
+- After the last real-model intents and scenarios, one wording rule was narrowed ("the server" in a reply). The offline suites ran again on the final code.
 - Groq is supported and covered by tests with mocked responses, but was **not** run live here.
 - The suites and evaluations ran locally, not on the public site.
 
@@ -403,14 +406,17 @@ These hold whatever the language model says; prompts only improve manners.
 | Rule | What the code does |
 | --- | --- |
 | **Diet and allergens** | Applied to every search, menu, cart change and checkout. Missing or malformed allergen data counts as unsafe |
-| **Said in chat** | An allergy, sensitivity, diet or food to leave out applies at once, everywhere, and is saved only after a yes to that question |
+| **Said in chat** | An allergy, sensitivity, diet or food to leave out applies at once, everywhere |
+| **Where an allergy is kept** | The customer picks: **Save to my account** or **Only this chat**, by button or in words, in English, Hinglish or Hindi. Nothing is saved without that choice, and a saved allergy can only be changed under Account |
 | **Unclear wording** | "Be careful with peanuts" leaves peanuts out and asks one question. Only a plain no lifts it |
 | **Allergies the data does not cover** | Sesame, fish: no dish is called safe, and only Genie can take the order, after a separate yes that names it. REST and MCP refuse with `UNVERIFIED_ALLERGEN` |
 | **Safety promises** | Sentences that promise a dish is safe or free of an allergen are taken out. No recorded label is not proof |
 | **"Under ₹300"** | Means the final bill. A dish that breaks it is undone, and Genie asks one question naming the dish, number and total |
-| **"Yes"** | Only a plain yes, right after a prepared order, places it. "Yes, but make it two" is not a yes |
+| **"Yes"** | Only a plain yes, right after a prepared order, places it. "Yes, but make it two" is not a yes, and neither is a thumbs-up |
 | **Large orders** | Above ₹2,000 a second yes is needed, also in chat |
 | **False claims** | A claimed cart change, order or cancellation that did not happen is replaced with what is true. Made-up order numbers are removed |
+| **Things nobody can do** | "No onions please" gets no false promise: menus do not list it and no note reaches a kitchen. There are no drinks, payments or orders for later, and Genie says so |
+| **Someone in distress** | A message about self-harm gets India's Tele-MANAS line (14416) and 112 from the code, never a number from the model |
 | **Closed restaurants** | Never take orders. Hours that cross midnight work |
 | **Planted instructions** | Restaurant descriptions are never given to the model or shown in the app |
 
@@ -507,6 +513,8 @@ names the day its snapshot was taken, and the commit's own time is when it was i
 - **Allergens are only as good as the labels.** The dataset has seven of them and no recipes. Some look incomplete: Bhel Puri, for example, lists
   only peanut. Traces are never known. For any serious allergy, ask the restaurant.
 - **Chat allergies are read by fixed rules**, in English, Hinglish and Hindi with common misspellings. Unusual wording can still be missed. For any allergy, save it in the profile.
+- **"Only this chat" leans to the safe side.** Nothing goes to the account, but the allergy also counts in the customer's other chats from the last 24 hours and in the open cart.
+- **Many people at once can reach the model provider's rate limit.** They see "Genie is very busy right now. Please try again in a minute." Browsing and ordering without Genie keep working.
 - **Progress is simulated.** There is no real restaurant, courier or payment, and the interface says so.
 
 <details>
