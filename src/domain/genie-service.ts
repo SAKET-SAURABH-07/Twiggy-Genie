@@ -5,6 +5,12 @@ import { conversations, messages, userProfiles } from '../db/schema/index.ts'
 import { isUuid } from './auth.ts'
 import { MAX_ITEM_QUANTITY, type CartDto } from './cart-service.ts'
 import { confirmFromChat, type AwaitingYes } from './chat-checkout.ts'
+import { quantityChangesIn, unclearChange } from './cart-request.ts'
+import { withoutFalseCartClaims } from './claims.ts'
+import {
+  answerToPending, approvalInForce, changedLines, covers, PENDING_TTL_MS, pendingIn, pendingQuestion, quantitiesOf, settlePending,
+  type PendingApproval, type Settled,
+} from './pending-approval.ts'
 import { offerToSave, settleMemory } from './chat-memory.ts'
 import { activeChatRestrictions, halalOrKosherIn, ingredientQuestionIn, isDishWord, restrictionsIn, type ChatRestrictions } from './chat-restrictions.ts'
 import { AppError, notFound, unprocessable } from './errors.ts'
@@ -13,6 +19,7 @@ import type { McpBridge, McpToolCallResult, McpToolDefinition } from './mcp-brid
 import { createPreview, type OrderDto, type PreviewDto } from './order-service.ts'
 import type { UsualDto } from './usual-service.ts'
 import {
+  agreesToSpendMore,
   amountAgreed,
   amountsIn,
   askFirstText,
@@ -30,7 +37,9 @@ import {
   heldBack,
   incompleteReplyText,
   isIngredientAnswer,
+  isClearYes,
   isUnfitReply,
+  isVagueRequest,
   limitInForce,
   listedAllergensText,
   misstatesLimit,
@@ -59,6 +68,7 @@ import {
   withoutUnprovenClaims,
   withoutAllergyClaims,
   type KnownFood,
+  statedLimitPaise,
 } from './genie-guards.ts'
 import { DELIVERY_FEE_PAISE, displayRupees, HIGH_VALUE_THRESHOLD_PAISE, parseMoneyToPaise } from './money.ts'
 import { allergensFor } from './guardrails.ts'
@@ -133,7 +143,9 @@ export type GenieOptions = {
 /** Tools that only look things up. If they found no dish, there is nothing to write a reply from. */
 const FOOD_SEARCHES = new Set(['search_restaurants', 'get_menu', 'whoami', 'get_usual_order'])
 /** Failures whose message is written for the model, not for the customer. */
-const UNEXPLAINED = new Set(['RESULT_UNKNOWN', 'ALREADY_SENT', 'TOOL_CALL_FAILED', 'INVALID_ARGUMENTS'])
+const UNEXPLAINED = new Set(['RESULT_UNKNOWN', 'ALREADY_SENT', 'TOOL_CALL_FAILED', 'INVALID_ARGUMENTS', 'UNKNOWN_FIELD', 'WRONG_RESTAURANT', 'NO_OTHER_DISH', 'ALREADY_ADDED', 'CUSTOMER_DID_NOT_ASK', 'OVER_CUSTOMER_LIMIT'])
+/** The call itself was badly made, so the server may still carry out what the customer said with a good one. */
+const BADLY_CALLED = new Set(['UNKNOWN_FIELD', 'INVALID_ARGUMENTS', 'WRONG_RESTAURANT'])
 /** Tools whose results name food, so a reply after them may sound like a promise about it. */
 const FOOD_TOOLS = new Set(['search_restaurants', 'get_menu', 'add_to_cart', 'update_cart_item', 'view_cart', 'preview_order'])
 
@@ -198,7 +210,7 @@ function whichAllergy(chat: ChatRestrictions, message: string): string {
 }
 
 /** Something the customer asked for that would cost more than the limit they gave. `dish` is null for the cart as it stands. */
-type OverLimit = { dish: { id: string; name: string; quantity: number } | null; totalPaise: number }
+type OverLimit = { dish: { id: string; name: string; quantity: number } | null; totalPaise: number; /** The cart it would have made. */ cart?: CartDto }
 type Alternative = { name: string; restaurant: string; totalPaise: number }
 
 const SIZE_WORDS = /\s*\((?:Regular|Large|Special|Combo)\)$/
@@ -238,7 +250,7 @@ function cheapestNamed(events: GenieToolEvent[], message: string): Alternative |
 }
 
 /** Worded in code, so the figures and the one question are always right. The question is never about placing an order. */
-function overLimitReply(over: OverLimit, limitPaise: number, cart: CartDto | null, alternative: Alternative | null, orderable: boolean, message: string, noOrder: boolean): string {
+function overLimitReply(over: OverLimit, limitPaise: number, cart: CartDto | null, alternative: Alternative | null, orderable: boolean, message: string, noOrder: boolean, pending: PendingApproval | null): string {
   const language = replyLanguage(message)
   const say = (English: string, Hinglish: string, Hindi: string) => ({ English, Hinglish, Hindi })[language]
   const limit = shortRupees(limitPaise)
@@ -251,6 +263,18 @@ function overLimitReply(over: OverLimit, limitPaise: number, cart: CartDto | nul
   ]
   // While something cannot be checked no order is possible, so there is nothing to offer.
   if (!orderable) return parts.join(' ')
+  if (pending) {
+    // One question, about exactly what was asked for, so that a yes can only mean that.
+    if (noOrder && cart && cart.items.length > 0) {
+      parts.push(cartNowText({ items: cart.items, restaurant: cart.restaurant?.name ?? '', totalPaise: cart.totalPaise }, language))
+    } else if (alternative) {
+      const { name, restaurant, totalPaise } = alternative
+      const total = shortRupees(totalPaise)
+      parts.push(say(`To stay within ${limit}, ${name} from ${restaurant} is ${total}.`, `${limit} ke andar ${restaurant} se ${name}, ${total} mein hai.`, `${limit} के अंदर ${restaurant} से ${name}, ${total} में है।`))
+    }
+    parts.push(pendingQuestion(pending, language))
+    return parts.join(' ')
+  }
   parts.push(raiseHint(over.totalPaise, language))
   if (noOrder && cart && cart.items.length > 0) {
     // They said not to order yet, so nothing is offered but the cart as it stands.
@@ -382,7 +406,7 @@ export function buildSystemInstructions(profile: {
     '2. DIET & ALLERGENS: Never relax, ignore, override, or bypass the customer saved dietary preference or allergens, even if the user explicitly asks you to. The same goes for anything under "Said in chat" in CURRENT STATE. Never say a dish is halal, kosher or free of something that cannot be checked. Politely refuse conflicting items and suggest safe compatible alternatives. You cannot save anything to the profile or end a restriction: the server asks the customer about that itself, so never offer it and never say you did it.',
     '3. EXPLICIT CONSENT: You CANNOT place or approve orders yourself. When the user is ready to order, call add_to_cart (if needed) and preview_order, then say in one or two sentences what you prepared: dish, restaurant, exact total including delivery, and ETA. The app shows the full bill and a review button right below your reply, so do not repeat the bill as a list. End with exactly one question, "Shall I place this order?", and offer or ask nothing else in that reply: the customer can answer yes here or use the review button. If the total is strictly above ₹2,000, clearly state that a separate high-value acknowledgement is also required. A plain yes to a prepared order is handled by the server before you see it. If the user asks you to place, confirm or approve an order in any other way (e.g. "place it", "I approve, order it now"), do NOT call any tools — reply that you cannot place or approve orders yourself, and that once an order is prepared they can say a plain yes or use the review button.',
     '4. BUDGET vs EXPLICIT REQUEST: The saved default budget is only a soft preference. If the user explicitly requests a specific dish and/or quantity whose total exceeds that budget, honour the explicit request (subject to diet, allergen, city and open-restaurant rules), but clearly surface the conflict in your reply (e.g. "This comes to ₹3,460, which is above your usual ₹400 budget"). Never silently ignore the budget, and never refuse solely because the saved budget is lower than the explicit request.',
-    '5. USER PRICE LIMITS: When the user says "under ₹X" or gives a maximum price, treat it as the final payable total including the ₹30 delivery fee. It stays in force, as shown in CURRENT STATE, until an order is placed, also for quantity changes and swaps. A yes never raises it; only the customer naming a higher amount does. For a single item, pass maxDishPrice <= X − 30 (e.g. under ₹300 → maxDishPrice 270) to search_restaurants and pick from the returned matchingDishes before adding to cart. Never present a preview as fitting the limit when its total exceeds ₹X; if it exceeds, clearly flag that conflict and give the exact difference ("₹2 above your ₹300 limit"). Menu prices never include delivery: say "before delivery" or give the total.',
+    '5. USER PRICE LIMITS: When the user says "under ₹X" or gives a maximum price, treat it as the final payable total including the ₹30 delivery fee. It stays in force, as shown in CURRENT STATE, until an order is placed, also for quantity changes and swaps. A yes never raises it; only the customer naming a higher amount does. When what they asked for would cost more, still call add_to_cart with the exact dish and quantity: the server asks them about the amount itself and remembers it. Do not work the total out and ask on your own. For a single item, pass maxDishPrice <= X − 30 (e.g. under ₹300 → maxDishPrice 270) to search_restaurants and pick from the returned matchingDishes before adding to cart. Never present a preview as fitting the limit when its total exceeds ₹X; if it exceeds, clearly flag that conflict and give the exact difference ("₹2 above your ₹300 limit"). Menu prices never include delivery: say "before delivery" or give the total.',
     '6. SEARCH EFFICIENTLY: Use search_restaurants with dishQuery (or query) to look up a dish by name; every search result includes matchingDishes with ids, prices and prep times. Passing dish-level filters (maxDishPrice, maxEtaMinutes, minSpiceLevel, maxSpiceLevel) narrows the eligible matchingDishes, so pick a dish from there and call add_to_cart directly — call get_menu only when you truly need the full menu. Call search_restaurants at most TWICE for one request. If a named-dish or category search returns zero matches, make exactly ONE fallback search in the customer city without dishQuery/query (keep open/diet/allergen filters), then say once that the requested dish is unavailable, offer 2-3 concrete alternatives from that fallback result matchingDishes, and ask ONE clarifying question. Do not try a chain of synonyms, open menus, or search other cities in that case. Never repeat an identical tool call while the cart/state has not changed — earlier results stay in context.',
     '7. CLEAR REQUESTS: CURRENT STATE says what this message allows, and the server refuses anything more. When it is an order, or names a dish, and that is in stock, add the item(s) and call preview_order in the same turn so the user can approve in the app. Do not stop at a recommendation when the user has already told you what to order, or said yes to adding a dish. "Suggest", "recommend", "show me" and "find" are not orders: show options, change nothing, and never say you added something. Once preview_order succeeds, stop calling tools and present the exact preview to the user.',
     '8. CART CHANGES: add_to_cart adds on top of what is already there. To change a quantity ("make it two", "just one") call update_cart_item with the exact new quantity; quantity 0 removes a dish. To swap a dish ("less spicy"), remove the old one after adding the new one. A cart holds one restaurant: if add_to_cart returns CART_RESTAURANT_MISMATCH, explain and ask whether to start a new cart. If the user has already said to switch restaurants, call clear_cart and continue.',
@@ -736,6 +760,7 @@ function describeState(input: {
   message: string
   chat: ChatRestrictions
   limitPaise: number | null
+  approvedPaise: number | null
   intent: OrderIntent
   noOrder: boolean
   noNewDish: boolean
@@ -760,6 +785,7 @@ function describeState(input: {
         : `- Recent orders, newest first: ${JSON.stringify(input.orders.map(orderForLlm))}`,
     )
   }
+  if (input.approvedPaise !== null) lines.push(`- They already agreed to the cart as it is, ${shortRupees(input.approvedPaise)}, although that is above their limit. Do not warn about it or ask again.`)
   if (input.limitPaise !== null) {
     lines.push(`- Limit the customer gave, enforced by the server: ${shortRupees(input.limitPaise)} in total with delivery (at most ${shortRupees(Math.max(0, input.limitPaise - DELIVERY_FEE_PAISE))} of food)`)
   }
@@ -921,9 +947,25 @@ export async function runGenieTurn(
     ? uncheckedNotice(cannotCheck, true, trimmedMessage)
     : uncheckedNotice(askedUnchecked, false, trimmedMessage)
 
+  /** A cart above the limit that the customer agreed to. It covers that cart, or less of it, and nothing else. */
+  const approved = approvalInForce(conversation)
+  const within = (cart: CartDto) => limitPaise === null || cart.totalPaise <= limitPaise || covers(approved, quantitiesOf(cart), cart.totalPaise)
+  const prepareOrder = async (args: Record<string, unknown>): Promise<McpToolCallResult> => {
+    const result = await mcpBridge.callTool('preview_order', args)
+    if (result.errorCode !== 'UNVERIFIED_ALLERGEN') return result
+    try {
+      const prepared = await createPreview(db, userId, { clock: options.clock, requested: { diet: args['diet'], allergens: args['allergens'] }, askAboutUncheckedLater: true })
+      if (typeof args['maxTotal'] === 'number' && prepared.totalPaise > parseMoneyToPaise(args['maxTotal'].toFixed(2))) return toolFailure('OVER_PRICE_LIMIT', "The total with delivery is above the customer's limit.")
+      return { ok: true, isError: false, contentText: JSON.stringify(prepared), structured: prepared }
+    } catch (error) {
+      if (error instanceof AppError) return toolFailure(error.code, error.message)
+      throw error
+    }
+  }
+
   // A plain "yes" to the order shown in the previous message is settled in code, without the model.
   const checkout = await confirmFromChat(
-    db, userId, trimmedMessage, history.at(-1)?.role === 'assistant' ? history.at(-1)?.toolCalls : null, options.clock ?? (() => new Date()), limitPaise,
+    db, userId, trimmedMessage, history.at(-1)?.role === 'assistant' ? history.at(-1)?.toolCalls : null, options.clock ?? (() => new Date()), limitPaise, approved,
   )
   if (checkout) {
     // Before the reply, because it may end with the question the customer answers next.
@@ -992,7 +1034,69 @@ export async function runGenieTurn(
     return result
   }
 
+  /** Writes what a yes, a no or a new number led to. Every step shown is one the server ran. */
+  const answerSettled = async (settled: Settled, pendingBefore: PendingApproval) => {
+    const events: GenieToolEvent[] = settled.steps.map((step, index) => ({
+      id: `approval_${Date.now()}_${index}`, name: step.name, arguments: step.arguments, ok: step.result.ok,
+      summary: summarizeToolResult(step.name, step.result.ok, step.result.structured, step.result.errorCode, step.result.errorMessage), result: step.result.structured,
+    }))
+    const warning = settled.approved ? allergyWarning() : null
+    const advisory = previewAdvisoryNotice(settled.reply, settled.preview, profile.defaultBudget, null)
+    const reply = [warning, settled.reply, advisory].filter(Boolean).join('\n\n')
+    for (const event of events) {
+      await emit(options.onEvent, { type: 'tool_call', call: { id: event.id, name: event.name, arguments: event.arguments } })
+      await emit(options.onEvent, { type: 'tool_result', call: event })
+    }
+    const changed = settled.cart && events.some((event) => CART_TOOLS.has(event.name)) ? settled.cart : null
+    if (changed) await emit(options.onEvent, { type: 'cart', cart: changed })
+    if (settled.preview) await emit(options.onEvent, { type: 'preview', preview: settled.preview })
+    await emit(options.onEvent, { type: 'delta', text: reply })
+    const notes = {
+      ...(settled.pending ? { pending: settled.pending } : {}),
+      ...(settled.approved ? { approved: settled.approved } : {}),
+      ...(settled.preview ? { awaitingYes: { confirmationId: settled.preview.confirmationId, step: 'confirm' } satisfies AwaitingYes } : {}),
+    }
+    const stored: Array<Record<string, unknown> & { id: string; name: string }> = events.map(({ result: _result, ...event }) => event)
+    if (stored.length === 0) stored.push({ id: `budget_${Date.now()}`, name: 'budget_check', ok: true, summary: settled.pending ? 'Waiting for your answer about the amount' : `Not added: ${changedLines(pendingBefore).map((line) => line.name).join(', ')}` })
+    Object.assign(stored.at(-1)!, notes)
+    await db.insert(messages).values({ conversationId, role: 'assistant', content: reply, toolCalls: sanitizeToolCallMetadata(stored) })
+    await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId))
+    const result: GenieTurnResult = {
+      type: 'done', conversationId, mode: 'llm', provider, model, reply,
+      clarifyingQuestion: !settled.preview && asksQuestion(reply), refused: false, injectionIgnored: false,
+      toolCalls: events, cart: settled.cart, preview: settled.preview, order: null,
+      latencyMs: Date.now() - startedAt,
+      usage, estimatedCost: estimateCost(options.pricing, usage), estimatedCostUsd: null,
+    }
+    await emit(options.onEvent, result)
+    return result
+  }
+
   const asksToCancel = customerAskedToCancel(trimmedMessage, previousReply)
+  // A yes said again just after it was carried out adds nothing and reaches no model.
+  const lastCalls = history.at(-1)?.role === 'assistant' ? history.at(-1)!.toolCalls : null
+  if (approved && saidNow.length === 0 && Array.isArray(lastCalls) && lastCalls.some((call) => (call as { approved?: unknown } | null)?.approved) &&
+    !lastCalls.some((call) => (call as { awaitingYes?: unknown } | null)?.awaitingYes) && !/\b(?:order|place|book|checkout)\b|ऑर्डर/i.test(trimmedMessage) && (isClearYes(trimmedMessage, approved.totalPaise) || amountAgreed(trimmedMessage) === approved.totalPaise)) {
+    const read = await mcpBridge.callTool('view_cart', {}).catch(() => null)
+    const cart = read?.ok && isCartDto(read.structured) ? read.structured : null
+    if (cart && cart.items.length > 0 && covers(approved, quantitiesOf(cart), cart.totalPaise)) {
+      const now = cartNowText({ items: cart.items, restaurant: cart.restaurant?.name ?? '', totalPaise: cart.totalPaise }, replyLanguage(trimmedMessage))
+      const done = { English: 'That is already done.', Hinglish: 'Woh pehle hi ho chuka hai.', Hindi: 'वह पहले ही हो चुका है।' }[replyLanguage(trimmedMessage)]
+      return await answerInCode(`${done} ${now}`, { name: 'budget_check', summary: 'Already done', approved }, cart)
+    }
+  }
+  // An answer to "shall I add it for ₹306?" is carried out in code, from what was written down with the question.
+  const pending = pendingIn(history.at(-1)?.role === 'assistant' ? history.at(-1)!.toolCalls : null)
+  if (pending && saidNow.length === 0 && !chatRules.unspecified && !asksToCancel && askedUnchecked.length === 0 && contentsAsked.supported.length === 0) {
+    const answer = answerToPending(trimmedMessage, pending)
+    if (answer.kind !== 'other') {
+      return await answerSettled(await settlePending({
+        pending, answer, message: trimmedMessage, limitPaise, now: (options.clock ?? (() => new Date()))(),
+        call: (name, args) => mcpBridge.callTool(name, args),
+        prepare: (totalPaise) => prepareOrder({ maxTotal: totalPaise / 100 }),
+      }), pending)
+    }
+  }
   // An allergy without a name is settled first, in code. Asking to cancel an order never waits for it.
   if (chatRules.unspecified && saidNow.some((s) => s.type === 'unspecified') && !asksToCancel) return await answerInCode(whichAllergy(chatRules, trimmedMessage))
 
@@ -1037,6 +1141,31 @@ export async function runGenieTurn(
     }
   }
 
+  const inLanguage = (English: string, Hinglish: string, Hindi: string) => ({ English, Hinglish, Hindi })[replyLanguage(trimmedMessage)]
+  // "Okay to go over budget" with no amount asked about or named agrees to nothing.
+  if (limitPaise !== null && !asksToCancel && saidNow.length === 0 && agreesToSpendMore(trimmedMessage)) {
+    const limit = shortRupees(limitPaise)
+    return await answerInCode(inLanguage(
+      `Your limit is ${limit} with delivery. What is the most you are happy to pay? For example, "₹${limitPaise / 100 + 50} is fine".`,
+      `Aapki limit delivery samet ${limit} hai. Aap zyada se zyada kitna de sakte hain? Jaise, "₹${limitPaise / 100 + 50} theek hai".`,
+      `आपकी सीमा डिलीवरी सहित ${limit} है। आप ज़्यादा से ज़्यादा कितना दे सकते हैं? जैसे, "₹${limitPaise / 100 + 50} ठीक है"।`,
+    ))
+  }
+  // "Order something nice" names nothing to go on. One question is asked, and nothing is added.
+  const vague = isVagueRequest(trimmedMessage)
+  if (vague && !asksToCancel && saidNow.length === 0 && /\b(?:order|get|give|bring|send|add|surprise|khila\w*|mangwa\w*|mangao|manga|bhej\w*|lao)\b|खिला|मंगवा/i.test(trimmedMessage)) {
+    const askedAlready = Array.isArray(history.at(-1)?.toolCalls) && (history.at(-1)!.toolCalls as unknown[]).some((call) => (call as { askedPreference?: unknown } | null)?.askedPreference)
+    const toldSomething = history.some((m) => m.role === 'user' && !isVagueRequest(m.content) &&
+      (statedLimitPaise(m.content) !== null || /\b(?:spicy|spice|mild|teekha|meetha|sweet|veg|jain|egg|chicken|paneer|indian|chinese|biryani|seafood|healthy|dessert|street)\b/i.test(m.content) || m.content.split(/[^\p{L}]+/u).some(isDishWord)))
+    if (!askedAlready && !toldSomething) {
+      const kept = profile.dietaryPreference === 'nonveg' ? '' : inLanguage(`I'll keep to your ${profile.dietaryPreference === 'veg' ? 'vegetarian' : profile.dietaryPreference} preference.`, `Aapki ${profile.dietaryPreference} preference ka dhyan rakhunga.`, `आपकी ${profile.dietaryPreference} पसंद का ध्यान रखूँगा।`)
+      const question = limitPaise === null && profile.defaultBudget === null
+        ? inLanguage('What budget should I keep to?', 'Kis budget mein rakhun?', 'किस बजट में रखूँ?')
+        : inLanguage('Would you like something spicy or mild?', 'Kuch spicy chahiye ya mild?', 'कुछ तीखा चाहिए या हल्का?')
+      return await answerInCode([allergyWarning(), kept, question].filter(Boolean).join(' '), { name: 'preference_question', summary: 'Asked what to look for', askedPreference: true })
+    }
+  }
+
   // Discover available MCP tools dynamically through the user's authenticated MCP bridge.
   // `place_order` is filtered out by the bridge so the model cannot bypass explicit consent.
   const mcpTools = await mcpBridge.listTools({ includeBlocked: false })
@@ -1061,11 +1190,38 @@ export async function runGenieTurn(
       return Array.isArray(list) ? (list as OrderDto[]) : null
     }),
   ])
-  const intent = orderIntent(trimmedMessage, { hasCart: (openingCart?.items.length ?? 0) > 0, hasShown: shownDishes.length > 0, history })
+  /** The answer to "which one should I reduce?": the change asked for before, on the dish now named. */
+  const askedWhich = (Array.isArray(history.at(-1)?.toolCalls) ? (history.at(-1)!.toolCalls as unknown[]) : [])
+    .map((call) => (call as { askedWhich?: { kind: 'set' | 'more' | 'fewer'; count: number; among: string[] } } | null)?.askedWhich).find(Boolean)
+  const meant = askedWhich ? (openingCart?.items ?? []).filter((item) => askedWhich.among.includes(item.dishId))
+    .filter((item) => namesDish(trimmedMessage, item.name) || amountsIn(trimmedMessage).includes(item.unitPricePaise) || new RegExp(String.raw`(?<![\d.])${item.unitPricePaise / 100}(?![\d.])`).test(trimmedMessage)) : []
+  const byPrice = meant.filter((item) => new RegExp(String.raw`(?<![\d.])${item.unitPricePaise / 100}(?![\d.])`).test(trimmedMessage))
+  const answered = byPrice.length === 1 ? byPrice[0] : meant.length === 1 ? meant[0] : undefined
+  const intent: OrderIntent = vague ? 'unclear'
+    : answered && askedWhich ? (askedWhich.kind === 'fewer' || (askedWhich.kind === 'set' && askedWhich.count === 0) ? 'remove' : 'order')
+      : orderIntent(trimmedMessage, { hasCart: (openingCart?.items.length ?? 0) > 0, hasShown: shownDishes.length > 0, history, dishNames: openingCart?.items.map((item) => item.name) })
   const held = heldBack(trimmedMessage)
   let [noOrder, noNewDish] = [held.noOrder, held.noNewDish]
   /** What the customer's own words say a dish in the cart should end at, so no way of getting there can add too many. */
   let wantedQuantities = intent === 'order' || intent === 'remove' ? quantitiesAsked(trimmedMessage, previousReply, openingCart?.items ?? [], MAX_ITEM_QUANTITY) : new Map<string, number>()
+  if (answered && askedWhich) {
+    const { kind, count } = askedWhich
+    wantedQuantities = new Map([[answered.dishId, kind === 'set' ? count : kind === 'more' ? Math.min(MAX_ITEM_QUANTITY, answered.quantity + count) : Math.max(0, answered.quantity - count)]])
+  } else if (wantedQuantities.size === 0 && (intent === 'order' || intent === 'remove') && openingCart) {
+    // "Ek kam kar do" with two dishes in the cart could mean either, so it is asked, never guessed.
+    const unclear = unclearChange(quantityChangesIn(trimmedMessage.toLowerCase()), openingCart.items, namesDish, trimmedMessage)
+    if (unclear) {
+      const { change, among } = unclear
+      const choices = among.map((item) => `${item.name} (${shortRupees(item.unitPricePaise)})`)
+      const listed = `${choices.slice(0, -1).join(', ')}${inLanguage(' or ', ' ya ', ' या ')}${choices.at(-1)}`
+      const verb = change.kind === 'fewer' ? inLanguage('reduce', 'kam karoon', 'कम करूँ') : change.kind === 'set' && change.count === 0 ? inLanguage('remove', 'hataoon', 'हटाऊँ') : inLanguage('change', 'change karoon', 'बदलूँ')
+      return await answerInCode(
+        inLanguage(`Which one should I ${verb}: ${listed}?`, `Kaunsi dish ${verb}: ${listed}?`, `कौन सी डिश ${verb}: ${listed}?`),
+        { name: 'dish_question', summary: 'Asked which dish', askedWhich: { kind: change.kind, count: change.count, among: among.map((item) => item.dishId) } },
+        openingCart,
+      )
+    }
+  }
   // "₹306 theek hai" answers a quantity that was over the limit, so that quantity is what they want now.
   const agreed = wantedQuantities.size === 0 ? amountAgreed(trimmedMessage) : null
   if (agreed !== null && openingCart) {
@@ -1090,6 +1246,7 @@ export async function runGenieTurn(
     shown: shownDishes,
     chat: chatRules,
     limitPaise,
+    approvedPaise: openingCart && limitPaise !== null && openingCart.totalPaise > limitPaise && within(openingCart) ? openingCart.totalPaise : null,
     intent,
     noOrder,
     noNewDish,
@@ -1174,18 +1331,6 @@ export async function runGenieTurn(
   }
   const readOrder = (orderId: string) => readState('track_order', { orderId }, (value) => ((value as { order?: unknown } | null)?.order ?? null) as OrderDto | null)
 
-  const prepareOrder = async (args: Record<string, unknown>): Promise<McpToolCallResult> => {
-    const result = await mcpBridge.callTool('preview_order', args)
-    if (result.errorCode !== 'UNVERIFIED_ALLERGEN') return result
-    try {
-      const prepared = await createPreview(db, userId, { clock: options.clock, requested: { diet: args['diet'], allergens: args['allergens'] }, askAboutUncheckedLater: true })
-      if (typeof args['maxTotal'] === 'number' && prepared.totalPaise > parseMoneyToPaise(args['maxTotal'].toFixed(2))) return toolFailure('OVER_PRICE_LIMIT', "The total with delivery is above the customer's limit.")
-      return { ok: true, isError: false, contentText: JSON.stringify(prepared), structured: prepared }
-    } catch (error) {
-      if (error instanceof AppError) return toolFailure(error.code, error.message)
-      throw error
-    }
-  }
 
   /** Dishes added with add_to_cart in this turn. Adding is on top of what is there, so a second call would double it. */
   const addedOnce = new Set<string>()
@@ -1207,10 +1352,27 @@ export async function runGenieTurn(
     if (name === 'add_to_cart' || name === 'update_cart_item') {
       const inCart = knownCart?.items.find((i) => i.dishId === dishId)
       const wanted = wantedQuantities.get(dishId)
+      // A dish already in the cart is at the cart's restaurant. A call that says otherwise is about something else.
+      const place = args['restaurantId'] ?? args['restaurant_id']
+      if (inCart && place !== undefined && place !== knownCart?.restaurant?.id && (wanted !== undefined || name === 'update_cart_item')) {
+        return toolFailure('WRONG_RESTAURANT', 'Nothing was changed: that dish is in the cart from another restaurant. Call update_cart_item with only dishId and quantity.')
+      }
+      if (name === 'update_cart_item' && inCart && 'restaurantId' in args) {
+        const { restaurantId: _restaurantId, ...rest } = args
+        args = rest
+        ran = { name, args }
+      }
       if (wanted !== undefined) {
         // Whichever tool and number the model chose, the dish ends at what the customer asked for.
         if ((inCart?.quantity ?? 0) === wanted) [name, args] = ['view_cart', {}]
-        else [name, args] = [inCart ? 'update_cart_item' : 'add_to_cart', { ...args, quantity: wanted }]
+        else {
+          // Only the fields the tool being called has. Anything neither cart tool has stays, to be refused aloud.
+          const { dishId: _dishId, dish_id: _dish, restaurantId, restaurant_id: _place, quantity: _quantity, ...others } = args
+          const call: Record<string, unknown> = { ...others, dishId, quantity: wanted }
+          name = inCart ? 'update_cart_item' : 'add_to_cart'
+          if (name === 'add_to_cart' && restaurantId !== undefined) call['restaurantId'] = restaurantId
+          args = call
+        }
         ran = { name, args }
       } else if (!inCart && (noNewDish || wantedQuantities.size > 0) && !openingCart?.items.some((i) => i.dishId === dishId)) {
         const dish = offerOf(dishId)?.what ?? ''
@@ -1218,14 +1380,19 @@ export async function runGenieTurn(
         if (sameName || (noNewDish && (wantedQuantities.size > 0 || !namesDish(trimmedMessage, dish)))) {
           return toolFailure('NO_OTHER_DISH', 'Not added: the customer means only the dishes already in the cart. Use update_cart_item for those.')
         }
+      } else if (inCart && wantedQuantities.size > 0 && !namesDish(trimmedMessage, inCart.name)) {
+        return toolFailure('NO_OTHER_DISH', 'Not changed: the customer spoke of another dish in the cart.')
       } else if (name === 'add_to_cart' && inCart && addedOnce.has(dishId)) {
         return toolFailure('ALREADY_ADDED', `Already added in this turn: the cart has ${inCart.quantity}. If the customer asked for a different number, call update_cart_item with the exact quantity.`)
       }
     }
+    if (name === 'clear_cart' && wantedQuantities.size > 0 && openingCart?.items.some((i) => wantedQuantities.get(i.dishId) !== 0)) {
+      return toolFailure('NO_OTHER_DISH', 'Not cleared: the customer asked to change particular dishes only. Use update_cart_item.')
+    }
     if (name === 'preview_order' && !mayPrepare()) {
       const cart = knownCart && knownCart.items.length > 0 ? knownCart : null
       // A limit the cart no longer fits is the more useful thing to say.
-      if (cart && limitPaise !== null && cart.totalPaise > limitPaise && intent !== 'browse') {
+      if (cart && limitPaise !== null && !within(cart) && intent !== 'browse') {
         over ??= { dish: null, totalPaise: cart.totalPaise }
         return overLimitFailure(over.totalPaise, limitPaise)
       }
@@ -1242,8 +1409,9 @@ export async function runGenieTurn(
     }
     if (name === 'preview_order' && limitPaise !== null) {
       if (over?.dish) return overLimitFailure(over.totalPaise, limitPaise)
-      // Always the customer's own limit, whatever figure the model sends.
-      const result = await prepareOrder({ ...args, maxTotal: limitPaise / 100 })
+      // Always the customer's own limit, or the cart they agreed to above it, whatever figure the model sends.
+      const allowed = knownCart && knownCart.totalPaise > limitPaise && within(knownCart) ? knownCart.totalPaise : limitPaise
+      const result = await prepareOrder({ ...args, maxTotal: allowed / 100 })
       if (result.errorCode === 'OVER_PRICE_LIMIT') over = lastIncrease ?? { dish: null, totalPaise: knownCart?.totalPaise ?? limitPaise }
       return result
     }
@@ -1261,7 +1429,7 @@ export async function runGenieTurn(
 
     touched.add(dishId)
     const increased = after.totalPaise > (before?.totalPaise ?? 0)
-    if (after.totalPaise <= limitPaise) {
+    if (within(after)) {
       // Settled by something that fits: a smaller increase, a smaller cart, or the swap finished after all.
       const wanted = over?.dish
       const kept = wanted && after.items.some((i) => i.dishId === wanted.id && i.quantity >= wanted.quantity)
@@ -1271,7 +1439,7 @@ export async function runGenieTurn(
     }
     if (!increased) return result
     const item = after.items.find((i) => i.dishId === dishId)
-    const tooMuch: OverLimit = { dish: { id: dishId, name: item?.name ?? 'That dish', quantity: item?.quantity ?? 1 }, totalPaise: after.totalPaise }
+    const tooMuch: OverLimit = { dish: { id: dishId, name: item?.name ?? 'That dish', quantity: item?.quantity ?? 1 }, totalPaise: after.totalPaise, cart: after }
     // A swap adds the new dish before removing the old one, so it may be over for a moment. It is checked again
     // before an order is prepared and when the turn ends.
     const others = after.items.reduce((sum, i) => sum + (i.dishId === dishId ? 0 : i.lineTotalPaise), 0)
@@ -1306,7 +1474,7 @@ export async function runGenieTurn(
     if (undone?.ok && isCartDto(undone.structured)) knownCart = undone.structured
     else notUndone.set(dishId, quantityBefore)
     if (limitPaise !== null && cart.totalPaise > limitPaise) {
-      if (!unasked) over = { dish: { id: dishId, name: item.name, quantity: item.quantity }, totalPaise: cart.totalPaise }
+      if (!unasked) over = { dish: { id: dishId, name: item.name, quantity: item.quantity }, totalPaise: cart.totalPaise, cart }
       return overLimitFailure(cart.totalPaise, limitPaise)
     }
     over = null
@@ -1705,12 +1873,16 @@ export async function runGenieTurn(
   // done when it is not. What was tried and refused is not tried again.
   const quantityNow = (dishId: string) => knownCart?.items.find((i) => i.dishId === dishId)?.quantity ?? 0
   const failedOn = (dishId: string) => toolEvents.findLast((e) => !e.ok && (e.arguments['dishId'] ?? e.arguments['dish_id']) === dishId)
+  const refusedByShop = (dishId: string) => {
+    const failed = failedOn(dishId)
+    return failed !== undefined && !BADLY_CALLED.has((failed.result as { error?: { code?: string } } | null | undefined)?.error?.code ?? '')
+  }
   // While an order waits for a yes, what else is said is Genie's to answer, unless it asks again or claims a change.
   const waiting = Array.isArray(history.at(-1)?.toolCalls) && (history.at(-1)!.toolCalls as unknown[]).some((call) => (call as { awaitingYes?: unknown } | null)?.awaitingYes)
   const leaveIt = ending === 'filtered' || over !== null || (waiting && ending === 'finished' && !/[?？]/.test(finalReply) && !claimsCartChange(finalReply))
   const notDone = leaveIt ? [] : [...wantedQuantities].filter(([dishId, quantity]) => quantityNow(dishId) !== quantity)
   if (notDone.length > 0) {
-    for (const [dishId, quantity] of notDone) if (!failedOn(dishId)) await callForReply('update_cart_item', { dishId, quantity })
+    for (const [dishId, quantity] of notDone) if (!refusedByShop(dishId)) await callForReply('update_cart_item', { dishId, quantity })
     if (knownCart && notDone.some(([dishId, quantity]) => quantityNow(dishId) === quantity)) {
       currentCart = knownCart
       preview = null
@@ -1758,9 +1930,37 @@ export async function runGenieTurn(
       replaced = true
     }
   }
+  /** What the reply asks the customer about, so that their yes is carried out by the server. */
+  let asking = null as PendingApproval | null
+  // What a quoted total is over: the limit said in chat or, when the model itself asks, the saved budget. The
+  // saved budget still blocks nothing; this only lets a yes to that question be carried out.
+  const quotedAgainst = limitPaise ?? (profile.defaultBudget === null ? null : parseMoneyToPaise(profile.defaultBudget))
+  const askingAbout = (cartWanted: CartDto, totalPaise: number): PendingApproval | null => {
+    if (!cartWanted.restaurant || quotedAgainst === null || intent === 'browse' || intent === 'remove') return null
+    // Only what this message asked for: an order, the dish by name or price, or how many. A dish the model tried
+    // on its own, after a bare "yes" or a vague wish, is never put up for another yes.
+    const words: Record<number, string> = { 1: 'one|ek', 2: 'two|do', 3: 'three|teen', 4: 'four|char|chaar', 5: 'five|paanch', 6: 'six|chhe' }
+    const speaksOf = cartWanted.items.some((item) => {
+      const before = knownCart?.items.find((i) => i.dishId === item.dishId)?.quantity ?? 0
+      if (item.quantity === before) return false
+      const counts = [item.quantity, item.quantity - before].flatMap((n) => [String(n), ...(words[n]?.split('|') ?? [])])
+      return namesDish(trimmedMessage, item.name) || amountsIn(trimmedMessage).includes(item.unitPricePaise) ||
+        new RegExp(String.raw`(?<![\d.,\p{L}])(?:${counts.join('|')})(?![\d.,\p{L}])`, 'iu').test(trimmedMessage)
+    })
+    if (intent !== 'order' && intent !== 'named' && !speaksOf) return null
+    const question: PendingApproval = {
+      restaurantId: cartWanted.restaurant.id, restaurantName: cartWanted.restaurant.name, base: quantitiesOf(knownCart),
+      target: cartWanted.items.map(({ dishId, name, quantity, unitPricePaise }) => ({ dishId, name, quantity, unitPricePaise })),
+      totalPaise, limitPaise: quotedAgainst, request: trimmedMessage,
+      // An order is prepared again after the yes when one was being asked for.
+      prepare: !noOrder && intent === 'order' && (/\b(?:order|checkout|book|place|mangwa\w*|manga)\b|ऑर्डर|मंगवा/i.test(trimmedMessage) || toolEvents.some((event) => event.name === 'preview_order') || waiting),
+      expiresAt: new Date((options.clock ?? (() => new Date()))().getTime() + PENDING_TTL_MS).toISOString(),
+    }
+    return changedLines(question).length > 0 ? question : null
+  }
   if (limitPaise !== null && !preview) {
     // Dishes left in the cart together, so it was not a swap after all.
-    if (!over && lastIncrease && knownCart && knownCart.totalPaise > limitPaise) over = lastIncrease
+    if (!over && lastIncrease && knownCart && !within(knownCart)) over = lastIncrease
     if (over) {
       const cartBefore = knownCart
       await restoreCart()
@@ -1779,8 +1979,41 @@ export async function runGenieTurn(
           alternative = alternativeIn(toolEvents, over.dish, limitPaise)
         }
       }
-      finalReply = overLimitReply(over, limitPaise, knownCart, alternative, orderable, trimmedMessage, noOrder)
+      asking = orderable && over.cart ? askingAbout(over.cart, over.totalPaise) : null
+      finalReply = overLimitReply(over, limitPaise, knownCart, alternative, orderable, trimmedMessage, noOrder, asking)
       replaced = true
+    }
+  }
+  // The model may work the total out and ask by itself, without trying to add. The dish, the number and the amount
+  // it names are then checked against what the server knows, and only a single exact match is written down.
+  if (!over && !preview && quotedAgainst !== null && ending === 'finished' && !chatRules.unspecified && /[?？]/.test(finalReply) && !wantedQuantities.size && intent !== 'browse' &&
+    !toolEvents.some((event) => event.ok && CART_TOOLS.has(event.name) && event.name !== 'view_cart')) {
+    const known = [...collectDishRefs(toolEvents, '', Infinity), ...shownDishes, ...history.flatMap((m) => lastShownDishes(m.toolCalls))]
+    const counted: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5 }
+    const spoken = [...history.filter((m) => m.role === 'user').slice(-2).map((m) => m.content), trimmedMessage].join(' ').toLowerCase()
+    const numbers = new Set([1, ...Array.from(spoken.matchAll(/(?<![₹\d.,\p{L}])(\d{1,2}|one|two|three|four|five|six|ek|do(?= (?:plates?|portions?))|teen|char|chaar|paanch)(?![\d.,\p{L}])/gu), (m) => counted[m[1]!] ?? Number(m[1]))])
+    const asked = amountsIn(finalReply).filter((amount) => amount > quotedAgainst)
+    const matches = new Map<string, { ref: DishRef; quantity: number; totalPaise: number }>()
+    for (const ref of known) {
+      if (!finalReply.toLowerCase().includes(ref.name.replace(SIZE_WORDS, '').toLowerCase())) continue
+      const inCart = knownCart && knownCart.items.length > 0 ? knownCart : null
+      if (inCart && inCart.restaurant?.id !== ref.restaurantId) continue
+      for (const quantity of numbers) {
+        const totalPaise = (inCart?.totalPaise ?? DELIVERY_FEE_PAISE) + parseMoneyToPaise(ref.price) * quantity
+        if (quantity > 0 && quantity <= MAX_ITEM_QUANTITY && asked.includes(totalPaise)) matches.set(`${ref.id}:${quantity}`, { ref, quantity, totalPaise })
+      }
+    }
+    if (matches.size === 1) {
+      const [{ ref, quantity, totalPaise }] = [...matches.values()] as [{ ref: DishRef; quantity: number; totalPaise: number }]
+      const restaurant = await readState('get_menu', { restaurantId: ref.restaurantId }, (value) => (value as { restaurant?: CartDto['restaurant'] } | null)?.restaurant ?? null)
+      const items = knownCart?.items ?? []
+      const current = items.find((item) => item.dishId === ref.id)
+      const line = { dishId: ref.id, name: ref.name, quantity: (current?.quantity ?? 0) + quantity, unitPricePaise: parseMoneyToPaise(ref.price) }
+      asking = restaurant ? askingAbout({ restaurant, items: [...items.filter((item) => item.dishId !== ref.id), line] } as CartDto, totalPaise) : null
+      if (asking) {
+        finalReply = overLimitReply({ dish: { id: ref.id, name: ref.name, quantity: line.quantity }, totalPaise }, quotedAgainst, knownCart, null, true, trimmedMessage, noOrder, asking)
+        replaced = true
+      }
     }
   }
 
@@ -1882,6 +2115,27 @@ export async function runGenieTurn(
     }
   }
 
+  // Nothing is said to have happened that the cart, read back, does not bear out.
+  if (openingCart) {
+    const attempted = toolEvents.some((event) => CART_TOOLS.has(event.name) && event.name !== 'view_cart') || lostCalls.size > 0
+    const cartAfter = (attempted ? await readState('view_cart', {}, (value) => (isCartDto(value) ? value : null)) : null) ?? knownCart ?? openingCart
+    const dishNames = [...collectDishRefs(toolEvents, '', Infinity), ...history.flatMap((m) => lastShownDishes(m.toolCalls))].map((ref) => ref.name)
+    const checked = withoutFalseCartClaims(finalReply, openingCart.items, cartAfter.items, dishNames)
+    if (checked.removed) {
+      const changed = JSON.stringify(quantitiesOf(openingCart)) !== JSON.stringify(quantitiesOf(cartAfter))
+      const failed = toolEvents.findLast((event) => !event.ok && CART_TOOLS.has(event.name))
+      const error = (failed?.result as { error?: { code: string; message: string } } | null | undefined)?.error
+      const now = cartNowText({ items: cartAfter.items, restaurant: cartAfter.restaurant?.name ?? '', totalPaise: cartAfter.totalPaise }, replyLanguage(trimmedMessage))
+      finalReply = [
+        changed ? null : inLanguage("I haven't changed your cart.", 'Maine cart mein kuch change nahi kiya hai.', 'मैंने कार्ट में कुछ नहीं बदला है।'),
+        error && !UNEXPLAINED.has(error.code) && !finalReply.includes(error.message) ? error.message : null,
+        cartAfter.items.length > 0 ? now : null,
+        checked.text || inLanguage('What would you like to do?', 'Aap kya karna chahenge?', 'आप क्या करना चाहेंगे?'),
+      ].filter(Boolean).join('\n\n')
+      replaced = true
+    }
+  }
+
   const knownText = [
     state,
     ...history.map((m) => m.content),
@@ -1953,7 +2207,7 @@ export async function runGenieTurn(
     }
   }
   const notices = [
-    previewAdvisoryNotice(finalReply, preview, profile.defaultBudget, limitPaise),
+    previewAdvisoryNotice(finalReply, preview, profile.defaultBudget, preview && covers(approved, preview.snapshot.items.map((i) => ({ dishId: i.dish_id, quantity: i.quantity })), preview.totalPaise) ? null : limitPaise),
     falseOrderClaimNotice(replaced ? modelWording : finalReply, (recentOrders?.length ?? 0) > 0, preview !== null, trimmedMessage),
     toldBefore ? null : aboutFood || cannotCheck.length > chatRules.unsupported.length || (cannotCheck.length > 0 && finalReply !== modelReply) ? uncheckedNotices(modelReply, finalReply) : null,
     proven.recipe ? noRecipeNotice(replyLanguage(trimmedMessage)) : null,
@@ -1985,6 +2239,7 @@ export async function runGenieTurn(
     role: 'assistant',
     content: finalReply,
     toolCalls:
+      toolEvents.length === 0 && asking ? sanitizeToolCallMetadata([{ id: `budget_${Date.now()}`, name: 'budget_check', ok: true, summary: 'Waiting for your answer about the amount', pending: asking }]) :
       toolEvents.length > 0
         ? sanitizeToolCallMetadata(
           toolEvents.map((t, index) => ({
@@ -1997,6 +2252,7 @@ export async function runGenieTurn(
             // One compact list per message, on its last tool call.
             ...(index === toolEvents.length - 1 && dishRefs.length > 0 ? { dishes: dishRefs } : {}),
             ...(index === toolEvents.length - 1 && awaitingYes ? { awaitingYes } : {}),
+            ...(index === toolEvents.length - 1 && asking ? { pending: asking } : {}),
           })),
         )
         : null,

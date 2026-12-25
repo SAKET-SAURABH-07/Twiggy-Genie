@@ -1,0 +1,74 @@
+/**
+ * Whether what a reply says about the cart is true. The model is not proof that anything happened, and neither is a
+ * tool call: only the cart read back is. A sentence that says otherwise is taken out, in code.
+ */
+
+type Line = { dishId: string; name: string; quantity: number }
+
+const ADDED = /(?<!\b(?:be|once|if|when|can|could|will|would|to|get|getting|you|being)\s)\badded\b(?!\s+(?:sugar|colou?r|flavou?r|preservative|spice|salt|oil))|\b(?:add|daal|dal) (?:kar ?diya|kar ?di|ho ?gay[ai]|diya|di hai)\b|जोड़ (?:दिया|दी)/i
+const REMOVED = /(?<!\b(?:be|once|if|when|can|could|will|would|to|get|being)\s)\b(?:removed|deleted|cleared|emptied)\b|\b(?:remove|hata|nikal) (?:kar ?diya|kar ?di|ho ?gay[ai]|diya|di hai)\b|हटा (?:दिया|दी)/i
+const CHANGED = /(?<!\b(?:be|once|if|when|can|could|will|would|to|get|being)\s)\b(?:updated|changed|increased|reduced|decreased|swapped|replaced)\b|\b(?:update|change|kam|badha|ghata) (?:kar ?diya|kar ?di|ho ?gay[ai]|diya)\b|\bquantity\b[^.!?]*\b(?:ho ?gay[ai]|kar ?di(?:ya)?)\b|कर दिया|कर दी|^\W*(?:done|ho gaya)\s*[!.]*$/i
+/** Says what the cart holds now. "You can add it to your cart" is an offer, not this. */
+const HOLDS = /\b(?:is|are|now)\b[^.!?]*\b(?:in|to) (?:your|the) (?:cart|basket)\b|\b(?:your|the) (?:cart|basket)\b[^.!?]*\b(?:has|contains|now)\b|\bcart (?:mein|me)\b[^.!?]*\b(?:hai|hain)\b|कार्ट में[^।.!?]*(?:है|हैं)/i
+const OFFERS = /\b(?:can|could|may|might|if|want|would|should|let me|shall|empty)\b|\bkhali\b/i
+const NEGATED = /\b(?:not|nothing|never|cannot|nahi|nahin)\b|n['’]t\b|\bno (?!problem|worries)|नहीं/i
+const ALREADY = /\b(?:already|earlier|before|still|pehle)\b|पहले/i
+
+const bare = (name: string) => name.toLowerCase().replace(/\s*\((?:regular|large|special|combo)\)$/, '')
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const held = (lines: Line[], name: string) => lines.filter((l) => bare(l.name) === name).reduce((sum, l) => sum + l.quantity, 0)
+const total = (lines: Line[]) => lines.reduce((sum, l) => sum + l.quantity, 0)
+
+/** "Once it is added …" and "If you removed it …" are about later, not about what has happened. */
+const SUPPOSES = /^\W*(?:once|if|when|after|as soon as|agar|jab)\b/i
+
+function isTrue(sentence: string, before: Line[], after: Line[], names: string[]): boolean {
+  if (SUPPOSES.test(sentence)) return true
+  const claims = [
+    ADDED.test(sentence) ? 'added' : null,
+    REMOVED.test(sentence) ? 'removed' : null,
+    CHANGED.test(sentence) ? 'changed' : null,
+    HOLDS.test(sentence) && !OFFERS.test(sentence) ? 'holds' : null,
+  ].filter((claim) => claim !== null)
+  if (claims.length === 0) return true
+  const text = sentence.toLowerCase()
+  const named = names.filter((name) => text.includes(name))
+  const dishes = [...new Set([...before, ...after].map((l) => l.dishId))]
+  const quantity = (lines: Line[], id: string) => lines.find((l) => l.dishId === id)?.quantity ?? 0
+  const increased = dishes.some((id) => quantity(after, id) > quantity(before, id))
+  const decreased = dishes.some((id) => quantity(after, id) < quantity(before, id))
+  const already = ALREADY.test(sentence) && named.every((name) => held(after, name) > 0) && total(after) > 0
+
+  // A number written against a dish is what the cart holds, or how many went in or out.
+  for (const name of named) {
+    for (const match of text.matchAll(new RegExp(String.raw`(?<![₹\d.,])(\d{1,2})\s*(?:[x×]\s*|plates? (?:of )?)?${escaped(name)}`, 'g'))) {
+      const said = Number(match[1])
+      if (said !== held(after, name) && said !== Math.abs(held(after, name) - held(before, name))) return false
+    }
+  }
+  return claims.every((claim) => {
+    if (already) return true
+    if (claim === 'holds') return total(after) > 0 && (named.length === 0 || named.some((name) => held(after, name) > 0))
+    const happened = claim === 'added' ? increased : claim === 'removed' ? decreased : increased || decreased
+    const forOne = (name: string) => (claim === 'added' ? held(after, name) > held(before, name) : claim === 'removed' ? held(after, name) < held(before, name) : held(after, name) !== held(before, name))
+    return happened && (named.length === 0 || named.some(forOne))
+  })
+}
+
+/**
+ * The reply without the sentences the cart does not bear out. `before` and `after` are the cart as the server read
+ * it at the start and end of the turn; `dishes` are names that may be spoken of.
+ */
+export function withoutFalseCartClaims(reply: string, before: Line[], after: Line[], dishes: string[]): { text: string; removed: boolean } {
+  const names = [...new Set([...before, ...after].map((l) => l.name).concat(dishes).map(bare))].filter((name) => name.length > 2)
+  let removed = false
+  const text = reply.split('\n').flatMap((line) => {
+    const sentences = line.split(/(?<=[.!?।][)*_"']*)\s+/)
+    const kept = sentences.filter((sentence) => /[?？]/.test(sentence) || NEGATED.test(sentence) || isTrue(sentence, before, after, names))
+    if (kept.length === sentences.length) return [line]
+    removed = true
+    const rest = kept.join(' ')
+    return /[\p{L}\p{N}]/u.test(rest) ? [rest] : []
+  }).join('\n').trim()
+  return { text: removed ? text : reply, removed }
+}

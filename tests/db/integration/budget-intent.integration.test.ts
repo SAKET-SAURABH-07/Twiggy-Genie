@@ -43,15 +43,18 @@ describe('an order over the limit', () => {
     const first = await chat(token, 'Order one masala dosa for me, under ₹300 total')
     refused(first, 'first')
     assert.match(first.reply, /₹302.*₹2 above your ₹300 limit/s)
-    assert.match(first.reply, /Shall I prepare .+ for ₹\d+ instead\?$/)
-    const offered = Number(/for ₹(\d+) instead/.exec(first.reply)![1])
+    // One question, about the dish asked for and its amount (25 December hardening). The cheaper dish is stated.
+    assert.match(first.reply, /Shall I add 1 × Masala Dosa .+ for ₹302\?$/)
+    assert.equal(first.reply.split('?').length, 2, first.reply)
+    const offered = Number(/To stay within ₹300, .+ is ₹(\d+)\./.exec(first.reply)![1])
     assert.ok(offered <= 300, String(offered))
 
     model([add('D2118'), prepare])
     const second = await chat(token, 'Yes, please prepare that order', first.conversationId)
     refused(second, 'second')
     assert.deepEqual(await items(token), [])
-    refused(await chat(token, 'yes', first.conversationId), 'third')
+    refused(await chat(token, 'ok but something cheaper', first.conversationId), 'third')
+    assert.deepEqual(await items(token), [])
     assert.equal((await orders(token)).length, 0)
 
     // Naming the amount raises it, prepares the order, and one yes places it.
@@ -225,7 +228,7 @@ describe('where a limit applies', () => {
     const turn = await chat(token, "order lemon rice under ₹300, and I'm allergic to dairy")
     refused(turn, 'allergy')
     assert.match(turn.toolCalls[0].summary, /ALLERGEN_VIOLATION/)
-    const name = /Shall I prepare (.+) from /.exec(turn.reply)?.[1]
+    const name = /To stay within ₹300, (.+?) from /.exec(turn.reply)?.[1]
     const dish = turn.toolCalls.flatMap((c: any) => c.result?.restaurants ?? []).flatMap((r: any) => r.matchingDishes).find((d: any) => d.name === name)
     assert.ok(dish, turn.reply)
     assert.deepEqual(dish.allergens.filter((a: string) => ['peanut', 'dairy'].includes(a)), [])

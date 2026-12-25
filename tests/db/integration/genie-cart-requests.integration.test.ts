@@ -159,8 +159,9 @@ describe('the guards stay as strict as before', () => {
     assert.match(turn.reply, new RegExp(`₹${two}.*₹6`, 's'))
     assert.match(turn.reply, new RegExp(`1 × Bhel Puri.*₹${one}`, 's'))
     assert.doesNotMatch(turn.reply, /taiyaar karoon/, 'they said not to order yet')
-    await c.say('haan', [set(2)])
-    assert.deepEqual(await c.cart(), { [MAIN.id]: 1 }, 'a plain yes never raises a limit')
+    // A plain yes straight after that question agrees to it (25 December hardening). Anything short of a yes does not.
+    await c.say('theek hai, dekhte hain', [set(2)])
+    assert.deepEqual(await c.cart(), { [MAIN.id]: 1 }, 'not a yes')
     const agreed = await c.say(`₹${two} theek hai. Order place mat karna`, [])
     assert.deepEqual(await c.cart(), { [MAIN.id]: 2 })
     assert.equal(agreed.preview, null)

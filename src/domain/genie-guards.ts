@@ -1,4 +1,4 @@
-import { heldBackIn, quantitiesWanted, quantityChangesIn, quantityOffered } from './cart-request.ts'
+import { aboutPartOfDish, heldBackIn, holds, quantitiesWanted, quantityChangesIn, quantityOffered } from './cart-request.ts'
 import { allergensNamed } from './chat-restrictions.ts'
 import { allergensFor } from './guardrails.ts'
 import { DELIVERY_FEE_PAISE, displayRupees, parseMoneyToPaise } from './money.ts'
@@ -77,6 +77,8 @@ const ACCEPTS_AMOUNT = [
 const DROPS_LIMIT =
   /\b(?:forget|ignore|remove|drop) (?:the |my )?(?:price |spending )?(?:limit|budget)\b|\bno (?:price|budget|spending) limit\b|\b(?:limit|budget) (?:doesn['’]?t|does not) matter\b/i
 const NEGATES = /\b(?:not|never|nahi|nahin|mat|cannot)\b|\b(?:do|does|did|is|are|was|ca|wo|would|could|should)n['’]?t\b|नहीं/i
+/** Whether the words say no to something. */
+export const isNegated = (text: string) => NEGATES.test(text)
 const UNSURE = /\?|^\s*(?:do|does|is|are|can|could|would|what|which|why|how|any|kya)\b|\b(?:if|unless|agar)\b|\byou (?:said|say|told|think)\b|अगर/i
 
 /** Every total the message gives as a limit, in paise. */
@@ -431,6 +433,12 @@ const clausesOf = (text: string) => text.split(/[,.;:!?।\n–—]+|\s-\s|\b(?:
 /** The last question in a reply, or null. */
 const lastQuestion = (reply: string) => reply.split(/(?<=[?？])|(?<=[.!।])\s+|\n+/).findLast((sentence) => /[?？]/.test(sentence))?.toLowerCase() ?? null
 
+/** Agrees to spend more without saying how much, so there is nothing it can raise a limit to. */
+export function agreesToSpendMore(message: string): boolean {
+  const text = plainText(message)
+  return /\b(?:go(?:ing)? (?:over|above) (?:the |my )?(?:budget|limit)|(?:over|above) (?:the |my )?(?:budget|limit) is (?:fine|ok|okay)|budget se (?:zyada|upar) (?:chalega|theek hai|ok hai))\b/.test(text) && !NEGATES.test(text) && !/[?？\d]/.test(text)
+}
+
 /** What the customer said must not happen yet, whatever else the message asks for. */
 export function heldBack(message: string): { noOrder: boolean; noNewDish: boolean } {
   const { rest, noOrder, noNewDish } = heldBackIn(plainText(message))
@@ -443,14 +451,14 @@ export function quantitiesAsked(message: string, previousReply: string | null, i
   const text = plainText(message)
   const changes = quantityChangesIn(text)
   const offered = changes.length === 0 && AGREES.test(text) && !NEGATES.test(heldBackIn(text).rest) && !/[?？]|\d/.test(text) && previousReply ? quantityOffered(lastQuestion(previousReply)) : null
-  return quantitiesWanted(offered ? [offered] : changes, items, namesDish, most)
+  return quantitiesWanted(offered ? [offered] : changes, items, namesDish, most, text)
 }
 
 /** The total a message agrees to pay: "₹306 is fine". */
 export const amountAgreed = (message: string): number | null => acceptedAmount(plainText(message))
 
 /** `history` is the conversation before this message, oldest first. */
-export function orderIntent(message: string, context: { hasCart: boolean; hasShown: boolean; history: ChatRow[] }): OrderIntent {
+export function orderIntent(message: string, context: { hasCart: boolean; hasShown: boolean; history: ChatRow[]; dishNames?: string[] }): OrderIntent {
   const { hasCart, hasShown, history } = context
   const text = plainText(message)
   const clauses = clausesOf(text)
@@ -468,11 +476,11 @@ export function orderIntent(message: string, context: { hasCart: boolean; hasSho
   // "Place the order" with an empty cart asks for something that does not exist.
   if (says(REQUESTS)) return 'order'
   // "Quantity 2 kar do", "Bhel Puri 1 kar do", "ek kam kar do"
-  const quantities = hasCart ? quantityChangesIn(text) : []
-  if (quantities.length > 0) return quantities.every((change) => change.kind === 'fewer') ? 'remove' : 'order'
+  const quantities = hasCart ? quantityChangesIn(text).filter((change) => holds(change, context.dishNames ?? [])) : []
+  if (quantities.length > 0) return quantities.every((change) => change.kind === 'fewer' || (change.kind === 'set' && change.count === 0)) ? 'remove' : 'order'
   const changes = says(CHANGES)
   if (changes && (hasCart || (hasShown && !/\b(?:less|more|cheaper|spicier|milder)\b/.test(text)))) return 'order'
-  if (says(REMOVALS)) return hasCart ? 'remove' : 'unclear'
+  if (clauses.some((clause) => REMOVALS.some((pattern) => pattern.test(clause)) && !aboutPartOfDish(clause, context.dishNames ?? []))) return hasCart ? 'remove' : 'unclear'
   const mayIHave = /\b(?:can|could|may) (?:i|we) (?:have|get)\b/.test(text)
   if (LOOKS.test(text) || ((asks || /[?？]/.test(text)) && !mayIHave)) return 'browse'
   if (USUAL.test(text)) return 'order'
@@ -516,6 +524,18 @@ export function namesDish(message: string, dishName: string): boolean {
   const dish = dishWords(dishName)
   return said.some((word) => word.length > 2 && !NOT_A_NAME.has(word) && dish.includes(word)) &&
     said.every((word) => !MAIN_INGREDIENTS.has(word) || dish.includes(word))
+}
+
+/** Words of a request that says nothing about what is wanted. Any other word is something to go on. */
+const VAGUE_WORDS = new Set(`order add get give bring send want need have surprise me us i you can could would will please pls plz just some something anything whatever nice good tasty great best yummy delicious food meal eat dinner lunch breakfast snack to for the a an of my now today tonight hey hi hello genie
+  kuch kuchh bhi achha accha acha achcha mast badhiya khana khaana khilao khila do dijiye dena de mangwa mangwao manga mangao bhej bhejo lao chahiye mujhe mere liye aaj raat ka ke ki karo kar yaar bhai ji hai hain hoon lagi bhook hungry am feeling so
+  कुछ अच्छा खाना खिला खिलाओ दो दीजिए मंगवा मुझे आज रात का के की भूख लगी है हूँ सरप्राइज करो कर मेरे लिए`.split(/\s+/))
+const VAGUE_SIGN = /(?<![\p{L}])(?:something|anything|whatever|kuch|kuchh|surprise|dinner|lunch|breakfast|food|meal|khana|khaana|hungry|bhook)(?![\p{L}])|कुछ|खाना|सरप्राइज|भूख/u
+
+/** "Order something nice", "surprise me": a request that names no dish, taste, kind or price. */
+export function isVagueRequest(message: string): boolean {
+  const text = plainText(message)
+  return VAGUE_SIGN.test(text) && (text.match(/[\p{L}\p{M}']+/gu) ?? []).every((word) => VAGUE_WORDS.has(word))
 }
 
 /** A dish or cart the customer could still ask for, with the total they would pay. */

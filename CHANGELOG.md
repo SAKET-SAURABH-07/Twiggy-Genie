@@ -1,5 +1,26 @@
 # Changelog
 
+## Cart truth and budget approval (25 December 2026)
+
+No API, database schema or MCP tool change. New files `src/domain/pending-approval.ts` and `src/domain/claims.ts`.
+
+### Fixed
+- **"₹306 theek hai" lost the dish.** A request over the limit stored nothing, so dish and quantity lived only in the model's memory. The server now keeps them and applies them itself.
+- A quantity change the model sent as `add_to_cart` failed because `restaurantId` was passed on to `update_cart_item`.
+- Genie could say something was added, removed or changed when the cart had not changed. Such sentences are now replaced with what the cart holds.
+- "Ek Bhel Puri kam kar do" and similar were refused. "Bhel Puri mein namak kam karo" and "Bhel Puri ki chutney hata do" are about the food and change nothing.
+- "Order something nice" now gets one question and no dish.
+
+### How budget approval works
+- Going over the limit changes nothing. Genie asks one question naming the dish, quantity, restaurant and exact total.
+- The dish IDs, quantities, prices, total and limit are stored with that reply, for this customer's conversation, for ten minutes.
+- It counts as yes: the exact amount ("₹306 theek hai", "Haan, ₹306"), or a plain "yes", "haan kar do", "theek hai, kar do", "go ahead" as the answer to that question. **This changes the earlier rule that a plain yes never raises a limit:** a plain yes now counts, but only as the answer to a question that named the amount.
+- "Yes, it's fine to go over budget" with no amount quoted gets a question, not a purchase.
+- "No", "nahi", "leave it", "stay within ₹300" cancel. A new dish, quantity or budget replaces the waiting request.
+- Before anything is added, price and availability are read again. A changed total is asked about again, and so is a late yes.
+- A plain yes covers that cart, or less of it, and leaves the budget as it was. Naming the amount ("₹306 is fine") also raises that chat's limit to that amount, as before. Adding is not ordering: an order still needs its preview and its own yes.
+- A budget saved in the profile still blocks nothing. If Genie asks about going over it and names the total, the yes is carried out the same way.
+
 ## Changing the cart by chat (25 December 2026)
 
 No API, database or MCP tool change. New file `src/domain/cart-request.ts`; the rest is in the Genie service, its guards, the chat rules and the chat screen.

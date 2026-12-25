@@ -25,15 +25,30 @@ const SETS = [
 ]
 const NOT_COUNTED = String.raw`(?!\s+(?:\p{L}+\s+)?(?:options?|dish|dishes|restaurants?|places?|times?|baar|bar|questions?|things?|cheez|suggestions?|ideas?|minutes?|min|orders?|people|log)(?![\p{L}]))`
 const MORES = [re(String.raw`${N}\s+more(?![\p{L}])${NOT_COUNTED}`), re(String.raw`(?:increase|raise)\s+(?:\S+\s+){0,5}?by\s+${N}`), re(String.raw`${N}\s+(?:extra|zyada|badha|badhao)(?![\p{L}])${NOT_COUNTED}`)]
+/** What may follow "kam" or "hata" for it to be an instruction: "kam teekha" is not one. */
+const ASKED_TO = String.raw`(?:\s+(?:kar|karo|kardo|karna|karni|karein|kariye|kijiye|do|de|dena|dijiye|कर|करो|करना|करें|दो|दीजिए|दें))*(?:\s+(?:please|pls|plz|ji|bhai|yaar))*$`
+/** "Ek Bhel Puri kam kar do": the dish stands between the number and the verb. */
+const FEWER_AFTER_DISH = re(String.raw`${N}(?:\s+(?!(?:se|aur|to|ko)(?![\p{L}]))[\p{L}\p{M}']+){1,5}?\s+(?:kam|ghata|ghatao|ghatado|hata|hatao|nikal|nikaal|कम|हटा|घटा)(?![\p{L}\p{M}])${ASKED_TO}`)
 const FEWER = [
   re(String.raw`${N}\s+(?:plates?\s+)?(?:less|fewer|kam|ghata|ghatao|hata|hatao|nikal|nikaal|कम|हटा|घटा)(?![\p{L}\p{M}])${NOT_COUNTED}`),
+  FEWER_AFTER_DISH,
   re(String.raw`(?:reduce|decrease|lower)\s+(?:\S+\s+){0,5}?by\s+${N}`),
   re(String.raw`(?:remove|take (?:out|off|away))\s+(?:only\s+|just\s+)?${N}(?:\s+(?:of\s+)?(?:it|them|those|these|plates?))?${TAIL}`),
 ]
+/** "Quantity ghata do" and "isko kam karo" are one fewer. Tried only when the clause gives no number. */
+const ONE_FEWER = re(String.raw`(?<![\p{L}\p{M}])(?:kam|ghata|ghatao|ghatado|कम|घटा)(?![\p{L}\p{M}])(?=\s+\S)${ASKED_TO}`)
+const ONE_MORE = re(String.raw`${QUANTITY}(?:\s+(?:ko|को))?\s+(?:badha|badhao|badhado|बढ़ा)(?![\p{L}\p{M}])${ASKED_TO}`)
+/** "Isko hata do" and "remove the Bhel Puri" take the whole dish out. */
+const TAKE_OUT = [
+  re(String.raw`^(?:(?:please|pls|plz|ok|okay|yes|haan|bas|actually|can you|could you)\s+)*(?:remove|delete|take out|take off|drop)(?![\p{L}])`),
+  re(String.raw`(?<![\p{L}\p{M}])(?:hata|hatao|hatado|nikal|nikaal|nikalo|हटा|हटाओ|निकाल)(?![\p{L}\p{M}])${ASKED_TO}`),
+  re(String.raw`(?<![\p{L}])remove\s+(?:kar|karo|kardo|kar do|kar dijiye|karna)(?![\p{L}])`),
+]
+const HAS_NUMBER = re(N)
 const numberIn = (match: RegExpExecArray) => NUMBERS[match[1]!.toLowerCase()] ?? Number(match[1])
 
 /** Numbers about something else, questions, and statements of how things are now. */
-const ABOUT_OTHER = /₹|(?<![\p{L}\p{M}])(?:rs|rupees?|rupaye|budget|limit|price|spice|spicy|mirch|teekha|rating|stars?|address|minutes?|min|km|people|persons?|log|guests?|मिर्च|रुपये|बजट)(?![\p{L}\p{M}])/iu
+const ABOUT_OTHER = /₹|(?<![\p{L}\p{M}])(?:rs|rupees?|rupaye|budget|limit|price|daam|keemat|spice|spicy|mirch|teekha|rating|stars?|allerg\w*|address|minutes?|min|km|people|persons?|log|guests?|मिर्च|रुपये|बजट)(?![\p{L}\p{M}])/iu
 const ASKING = /^(?:(?:so|and|but|hey|hi|genie)\s+)*(?:what|which|where|who|how|why|when|is|are|do (?:you|we|i)|does|did|kya|kyun|should|shall|can i|could i|may i|will|if|agar|क्या|क्यों|अगर)(?![\p{L}\p{M}])/iu
 const STATES = /(?<![\p{L}\p{M}])(?:already|pehle se|was|tha|thi|थी|था)(?![\p{L}\p{M}])|\d\s+(?:hi\s+)?(?:hai|hain|है)$/iu
 const REFUSES = /(?<![\p{L}\p{M}])(?:mat|nahi|nahin|don'?t|do not|not|never|मत|नहीं)(?![\p{L}\p{M}])/iu
@@ -41,10 +56,20 @@ const REFUSES = /(?<![\p{L}\p{M}])(?:mat|nahi|nahin|don'?t|do not|not|never|म�
 /** "Ek aur" and "2 aur" are one more and two more; any other "aur" joins two requests. */
 const tidy = (text: string) => text.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ')
   .replace(new RegExp(String.raw`${N}\s+(?:aur|और)(?=\s|$)`, 'giu'), '$1 more')
-  .replace(/(?<![\p{L}])another one(?![\p{L}])/gu, '1 more').trim()
+  .replace(/(?<![\p{L}])another one(?![\p{L}])/gu, '1 more')
+  // The short spellings people type: "krdo", "kr do", "hta do", "ek km kar do".
+  .replace(/(?<![\p{L}])(?:krdo|kr (?=do|dijiye|de(?![\p{L}])))/gu, (short) => (short === 'krdo' ? 'kar do' : 'kar '))
+  .replace(/(?<![\p{L}])hta(?=\s+(?:do|dijiye|de)(?![\p{L}]))/gu, 'hata')
+  .replace(/(?<![\p{L}])km(?=\s+kar(?:o|ein)?\s*(?:do|dijiye|de)(?![\p{L}]))/gu, 'kam').trim()
 const PARTS = /[,.;:!।\n–—]+(?!\d)|\s-\s|(?<![\p{L}\p{M}])(?:and|then|but|phir|lekin|par|aur|और|फिर|लेकिन)(?![\p{L}\p{M}])/iu
 
-export type QuantityChange = { kind: 'set' | 'more' | 'fewer'; count: number; clause: string }
+export type QuantityChange = {
+  kind: 'set' | 'more' | 'fewer'
+  count: number
+  clause: string
+  /** Read from looser wording, so it holds only when the clause has no word besides these and the dish's name. */
+  strict?: boolean
+}
 
 /** Every quantity change a message asks for, in the order it asks. */
 export function quantityChangesIn(message: string): QuantityChange[] {
@@ -59,9 +84,13 @@ const changesIn = (text: string) => text.split(PARTS).flatMap((part): QuantityCh
   for (const [kind, patterns] of [['more', MORES], ['fewer', FEWER], ['set', SETS]] as const) {
     for (const pattern of patterns) {
       const match = pattern.exec(clause)
-      if (match) return [{ kind, count: numberIn(match), clause }]
+      if (match) return [{ kind, count: numberIn(match), clause, ...(pattern === FEWER_AFTER_DISH ? { strict: true } : {}) }]
     }
   }
+  if (HAS_NUMBER.test(clause)) return []
+  if (ONE_FEWER.test(clause)) return [{ kind: 'fewer', count: 1, clause, strict: true }]
+  if (ONE_MORE.test(clause)) return [{ kind: 'more', count: 1, clause, strict: true }]
+  if (TAKE_OUT.some((pattern) => pattern.test(clause))) return [{ kind: 'set', count: 0, clause, strict: true }]
   return []
 })
 
@@ -81,24 +110,64 @@ const GRAMMAR = new Set(`a an the my your this that it its them these those of i
   kar kr doon dun du dein den karoon karun karu दूँ दूं करूँ kar karo karna karni karein kariye kijiye kardo do de dena dijiye rakh rakho rakhna rakhni rakhiye hata hatao nikal nikaal ghata ghatao badha badhao daal dal dalo daalo chahiye chahta chahti chahte hai hain ho hoon
   isko ise iska iski iske usko use uska uski uske inko unko ye yeh woh wo wahi yahi jo wala wali pehle ko ki ka ke se mein me main mai mere mera meri aap
   मात्रा क्वांटिटी क्वान्टिटी कर करो करना करें रख रखो रखना दो दीजिए को की का के से में मेरे मेरी इसे इसको इसकी उसे कार्ट हाँ हां जी अब अभी सिर्फ सिर्फ़ बस ही भी कम और बढ़ा घटा हटा डाल जोड़ प्लेट डिश चाहिए है`.split(/\s+/))
-const namesNothing = (clause: string) => (clause.match(/[\p{L}\p{M}']+/gu) ?? []).every((word) => GRAMMAR.has(word) || word in NUMBERS)
+export const namesNothing = (clause: string) => (clause.match(/[\p{L}\p{M}']+/gu) ?? []).every((word) => GRAMMAR.has(word) || word in NUMBERS)
+/** "Bhel Puri mein namak kam karo" is about the salt, not about how many. */
+const onlyNames = (clause: string, dish: string) => {
+  const words = new Set(dish.toLowerCase().match(/[\p{L}\p{M}]+/gu)?.flatMap((word) => [word, `${word}s`]) ?? [])
+  return (clause.match(/[\p{L}\p{M}']+/gu) ?? []).every((word) => GRAMMAR.has(word) || word in NUMBERS || words.has(word))
+}
+/** "Bhel Puri ki chutney hata do" takes the chutney off, not the dish out of the cart. */
+export const aboutPartOfDish = (clause: string, dishNames: string[]) => dishNames.some((name) => {
+  const words = name.toLowerCase().match(/[a-z]+/g)
+  if (!words) return false
+  const part = new RegExp(String.raw`\b(?:${words.join('|')})\s+(?:ki|ka|ke|mein|me)(?:\s+se)?\s+([a-z]+)`, 'i').exec(clause)?.[1]?.toLowerCase()
+  return part !== undefined && !GRAMMAR.has(part) && !(part in NUMBERS) && !/^(?:order|dono|sab|sabhi|saari|saare|poora|poori|pura|puri)$/.test(part)
+})
+/** Whether a change read from looser wording still holds for these dishes. */
+export const holds = (change: QuantityChange, dishNames: string[]) => !change.strict || ['', ...dishNames].some((name) => onlyNames(change.clause, name))
 const SIZES = /\b(regular|large|special|combo)\b/i
 
 type InCart = { dishId: string; name: string; quantity: number }
 /**
+ * The first change that could mean more than one dish in the cart, with the dishes it could mean. Genie then asks
+ * which one instead of guessing.
+ */
+export function unclearChange<T extends InCart>(changes: QuantityChange[], items: T[], names: (text: string, dish: string) => boolean, message = ''): { change: QuantityChange; among: T[] } | null {
+  if (items.length < 2) return null
+  let named: T[] = spokenOf(message, items, names)
+  for (const change of changes) {
+    const matching = matchingItems(change.clause, items, names).filter((item) => !change.strict || onlyNames(change.clause, item.name))
+    if (matching.length === 1) named = matching
+    else if (matching.length > 1) return { change, among: matching }
+    else if (named.length === 0 && namesNothing(change.clause)) return { change, among: items }
+  }
+  return null
+}
+
+/** The one dish a whole message names, which is what "it" means in "I don't want the roll, remove it". */
+function spokenOf<T extends InCart>(message: string, items: T[], names: (text: string, dish: string) => boolean): T[] {
+  const named = message ? items.filter((item) => names(message, item.name)) : []
+  return named.length === 1 ? named : []
+}
+
+/** The dishes a clause names. A size word picks one of two sizes of a dish. */
+function matchingItems<T extends InCart>(clause: string, items: T[], names: (text: string, dish: string) => boolean): T[] {
+  const named = items.filter((item) => names(clause, item.name))
+  if (named.length < 2) return named
+  const size = SIZES.exec(clause)?.[1]?.toLowerCase()
+  const exact = named.filter((item) => SIZES.exec(item.name)?.[1]?.toLowerCase() === size)
+  return exact.length === 1 ? exact : named
+}
+
+/**
  * The exact quantity each dish in the cart should end this turn with, worked out in the order asked: "ek aur add
  * karo, phir quantity 1 kar do" from one is one. A change that could mean more than one dish is left out.
  */
-export function quantitiesWanted(changes: QuantityChange[], items: InCart[], names: (text: string, dish: string) => boolean, most: number): Map<string, number> {
+export function quantitiesWanted(changes: QuantityChange[], items: InCart[], names: (text: string, dish: string) => boolean, most: number, message = ''): Map<string, number> {
   const wanted = new Map<string, number>()
-  let target: InCart | null = null
-  for (const { kind, count, clause } of changes) {
-    let named = items.filter((item) => names(clause, item.name))
-    if (named.length > 1) {
-      const size = SIZES.exec(clause)?.[1]?.toLowerCase()
-      const exact = named.filter((item) => SIZES.exec(item.name)?.[1]?.toLowerCase() === size)
-      if (exact.length === 1) named = exact
-    }
+  let target: InCart | null = spokenOf(message, items, names)[0] ?? null
+  for (const { kind, count, clause, strict } of changes) {
+    const named = matchingItems(clause, items, names).filter((item) => !strict || onlyNames(clause, item.name))
     if (named.length === 1) target = named[0]!
     else if (named.length > 1 || !namesNothing(clause)) { target = null; continue } else if (!target && items.length === 1) target = items[0]!
     if (!target) continue

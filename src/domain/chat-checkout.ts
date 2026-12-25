@@ -1,6 +1,7 @@
 import type { Database } from '../db/client.ts'
 import type { ToolCallMetadata } from '../db/schema/genie.ts'
 import { activeChatRestrictions, restrictionNotice } from './chat-restrictions.ts'
+import { covers, type Approved } from './pending-approval.ts'
 import { AppError } from './errors.ts'
 import { isClearYes, namesTheOrder, overLimitText, raiseHint, replyLanguage, shortRupees as rupees } from './genie-guards.ts'
 import {
@@ -42,7 +43,8 @@ export function awaitingYesIn(toolCalls: ToolCallMetadata[] | null | undefined):
  * yes to placing it. The yes becomes the same approval the review button records, bound to the same snapshot, and
  * `placeOrder` then makes all its usual checks. An allergy the data cannot check leads to a second question,
  * and a total above ₹2,000 to one more: each yes answers one.
- * An order above `limitPaise`, the limit the customer gave in this conversation, is never placed or offered again.
+ * An order above `limitPaise`, the limit the customer gave in this conversation, is never placed or offered again,
+ * unless it is the cart they agreed to above that limit (`approved`).
  * Returns null when the message is not such a yes, and Genie answers as usual.
  */
 export async function confirmFromChat(
@@ -52,6 +54,7 @@ export async function confirmFromChat(
   lastToolCalls: ToolCallMetadata[] | null | undefined,
   clock: () => Date,
   limitPaise: number | null = null,
+  approved: Approved | null = null,
 ): Promise<ChatCheckoutResult | null> {
   const awaiting = awaitingYesIn(lastToolCalls)
   if (!awaiting || !isClearYes(message)) return null
@@ -65,12 +68,15 @@ export async function confirmFromChat(
     order: null, preview: null, awaiting: null, ok: false,
   })
 
+  const tooDear = (order: { totalPaise: number; snapshot: OrderSnapshot }) =>
+    limitPaise !== null && order.totalPaise > limitPaise && !covers(approved, order.snapshot.items.map((i) => ({ dishId: i.dish_id, quantity: i.quantity })), order.totalPaise)
+
   // Kept with the question as well, because a changed profile deletes the confirmation.
   let requested = awaiting.requested && requestedRulesOf({ request_restrictions: awaiting.requested })
   const askAgain = async (why: string, whyHindi: string): Promise<ChatCheckoutResult> => {
     try {
       const preview = await createPreview(db, userId, { clock, requested, askAboutUncheckedLater: true })
-      if (limitPaise !== null && preview.totalPaise > limitPaise) return overLimit(preview.totalPaise, limitPaise)
+      if (tooDear(preview)) return overLimit(preview.totalPaise, limitPaise!)
       const total = rupees(preview.totalPaise)
       return {
         reply: say(
@@ -101,7 +107,7 @@ export async function confirmFromChat(
     const order = await getOrder(db, userId, confirmation.orderId)
     return { reply: say('That order is already placed. No need to confirm again.', 'Yeh order pehle hi ho chuka hai.'), order, preview: null, awaiting: null, ok: true }
   }
-  if (limitPaise !== null && confirmation.totalPaise > limitPaise) return overLimit(confirmation.totalPaise, limitPaise)
+  if (tooDear(confirmation)) return overLimit(confirmation.totalPaise, limitPaise!)
   if (confirmation.state === 'EXPIRED') {
     return await askAgain('That price was held for 10 minutes and has expired.', 'Woh price 10 minute ke liye tha aur ab expire ho gaya.')
   }

@@ -29,7 +29,7 @@ const ACTIVITY = {
 }
 
 /** Saved with a reply by the server itself. They are not tool calls. */
-const SERVER_NOTES = new Set(['order_placed', 'profile_question', 'profile_saved', 'restriction_question', 'restriction_dropped'])
+const SERVER_NOTES = new Set(['order_placed', 'profile_question', 'profile_saved', 'restriction_question', 'restriction_dropped', 'budget_check', 'preference_question', 'dish_question'])
 
 /** Provider problems in the customer's words; anything else already reads well from the server. */
 const PLAIN_ERRORS = {
