@@ -1,7 +1,8 @@
 import { backend } from '../api.js'
+import { lampScene, TAGLINE, vine } from '../brand.js'
 import { addDish } from '../cart-actions.js'
-import { errorState, flame, foodMark, icons, rating, skeletons, thali, uncheckedNote } from '../components.js'
-import { busy, html, onActions, openDialog, paint, patch, within } from '../dom.js'
+import { addWord, errorState, facts, foodMark, icons, mark, rating, skeletons, thali, uncheckedNote } from '../components.js'
+import { adding, busy, html, onActions, openDialog, paint, patch, within } from '../dom.js'
 import { ALLERGENS, DIET_SHORT, dishParts, openText, plural, rupees, STATUS, time } from '../format.js'
 import { mealName, starters } from '../ideas.js'
 import { onOrderUpdate } from '../live.js'
@@ -52,17 +53,20 @@ export function explore(root) {
       <form class="search" data-submit="search" role="search">${icons.explore}
         <input name="q" type="search" aria-label="Search a dish or restaurant" placeholder="Dish or restaurant" maxlength="100" enterkeyhint="search" value="${filters.q}">
         <button class="btn">Search</button></form>
-      <p class="ask"><span>${flame()} Ask Genie:</span>${starters(null).slice(0, 2).map((s) => html`<a href="#/genie?ask=${encodeURIComponent(s)}">${s}</a>`)}</p></div>
+      <p class="ask"><span>${mark()} Ask Genie:</span>${starters(null).slice(0, 2).map((s) => html`<a href="#/genie?ask=${encodeURIComponent(s)}">${s}</a>`)}</p></div>
       ${thali()}</div></section>
     <div class="page">
       <p class="fits"><span>Your saved preferences: <b>${fits}</b>. Anything you told Genie to avoid is left out too.</span><a href="#/account">Change preferences</a></p>
-      <div data-live></div>
-      <div data-usual></div>
+      <div class="today"><div data-live></div><div data-usual></div></div>
       <div class="cravings" data-cravings>${Array.from({ length: 7 }, () => html`<div class="craving-wait" aria-hidden="true"><div class="skeleton"></div><span><b>&nbsp;</b><small>&nbsp;</small></span></div>`)}</div>
       <div data-now></div>
+      ${vine()}
       <div data-results></div><p class="sr" role="status" data-count></p>
     </div>
-    <footer class="foot"><span>Dish photos are illustrative. Each restaurant’s own dish may look different.</span><a href="#/credits">Photo credits</a></footer>`)
+    <section class="wish band"><div class="wish-in"><div class="wish-text"><h2>${TAGLINE}</h2>
+      <p class="lead">Say it the way you’d say it to a friend. Genie looks through the menus, fills your cart and waits for your yes.</p>
+      <ul class="wishes">${starters(null).slice(2).map((s) => html`<li><a href="#/genie?ask=${encodeURIComponent(s)}">${s}</a></li>`)}</ul>
+      <a class="btn big" href="#/genie">Talk to Genie</a></div>${lampScene()}</div></section>`)
   const results = root.querySelector('[data-results]')
   const at = (name) => root.querySelector(`[data-${name}]`)
 
@@ -73,10 +77,9 @@ export function explore(root) {
     ['sort', 'recommended', filters.sort !== 'recommended' && SORTS[filters.sort]],
   ].filter(([, , label]) => label).map(([key, reset, label]) => html`<button class="chip" data-key="${key}" data-action="drop" data-reset="${reset}" aria-label="Remove ${label}">${label}${icons.close}</button>`)
   const card = (r) => html`<li data-key="${r.id}"><a class="card ${!r.isOrderable && 'closed'}" href="#/restaurant/${r.id}" data-action="visit" data-id="${r.id}">
-    <div class="veil">${photo(restaurantPhotoName(r), 'ph')}${!r.isOrderable ? html`<span class="badge shut">${openText(r)}</span>`
-      : r.estimatedEtaMinutes && html`<span class="badge time">${icons.clock}From about ${r.estimatedEtaMinutes} min</span>`}</div><div class="card-text">
+    <div class="veil">${photo(restaurantPhotoName(r), 'ph')}</div><div class="card-text">
       <div class="between"><h3>${r.name}</h3>${rating(r.rating)}</div>
-      <p class="muted">${r.cuisine} · ${'₹'.repeat(r.priceBand)}${r.isOrderable && ` · ${openText(r)}`}</p>
+      <div class="muted">${facts(!r.isOrderable ? html`<span class="shut">${openText(r)}</span>` : r.estimatedEtaMinutes && html`<span class="when">${icons.clock}From about ${r.estimatedEtaMinutes} min</span>`, r.cuisine, '₹'.repeat(r.priceBand), r.isOrderable && openText(r))}</div>
       <ul class="mini">${(r.matchingDishes ?? []).slice(0, 2).map((d) => html`<li>${foodMark(d.vegType)}<span class="grow clip">${dishParts(d.name).dish}</span><span class="num">${rupees(d.pricePaise)}</span></li>`)}</ul>
     </div></a></li>`
 
@@ -93,7 +96,7 @@ export function explore(root) {
         ${chosen()}<button class="chip" data-key="more" data-action="more">${icons.sliders}Price, time and order</button></div></div>
       ${uncheckedNote(result?.restrictionNotice)}
       ${error ? errorState(error) : !result ? skeletons(6, 'cards') : list.length === 0
-        ? html`<div class="empty">${thali(0)}<h2>Nothing matches that here</h2>
+        ? html`<div class="empty">${lampScene()}<h2>Nothing matches that here</h2>
             <p>${result.closedMatches?.length ? `${result.closedMatches[0].name} is closed right now.` : `No dish in ${profile.city} fits this search, your saved preferences and what you told Genie.`}</p>
             <div class="empty-actions"><button class="btn" data-action="reset">Clear search and filters</button><a class="btn accent" href="#/genie">Ask Genie for ideas</a></div></div>`
         : html`<ul class="cards">${list.map(card)}</ul>
@@ -153,13 +156,13 @@ export function explore(root) {
     const ideas = await backend.suggestions().catch(() => null)
     if (!ideas || !root.isConnected) return
     const { usual, now } = ideas
-    const add = (d, quantity, label) => html`<button class="btn" data-action="add" data-dish="${d.id}" data-name="${d.name}" data-quantity="${quantity}" data-restaurant="${d.restaurantId}" data-place="${d.restaurantName}" aria-label="Add ${d.name} from ${d.restaurantName}">${label}</button>`
+    const add = (d, quantity, label) => html`<button class="btn secondary adder" data-action="add" data-dish="${d.id}" data-name="${d.name}" data-quantity="${quantity}" data-restaurant="${d.restaurantId}" data-place="${d.restaurantName}" aria-label="Add ${d.name} from ${d.restaurantName}">${addWord(label)}</button>`
     const usualDish = usual?.restaurant.isOrderable ? usual.dishes[0] : null
     if (usualDish) paint(at('usual'), html`<section class="usual">${dishPhoto(usualDish.name)}<div class="grow"><h2>Your usual?</h2><p class="muted">${usualDish.quantity} × ${dishParts(usualDish.name).dish} from ${usual.restaurant.name}</p></div>
         ${add({ ...usualDish, restaurantId: usual.restaurant.id, restaurantName: usual.restaurant.name }, usualDish.quantity, 'Add to cart')}</section>`)
     if (usualDish) arrive('usual', [at('usual')])
-    if (now.dishes.length > 0) paint(at('now'), html`<section class="section"><h2>${now.headline}</h2><ul class="now-list">${now.dishes.map((d) => html`<li class="card suggestion">${dishPhoto(d.name)}<div class="grow"><b>${foodMark(d.vegType)}<span>${dishParts(d.name).dish}</span></b>
-        <small>${d.restaurantName}<br><span class="price-text">${rupees(d.pricePaise)}</span> · about ${d.etaMinutes} min</small></div>${add(d, 1, 'Add')}</li>`)}</ul></section>`)
+    if (now.dishes.length > 0) paint(at('now'), html`<section class="section"><h2>${now.headline}</h2><ul class="now-list">${now.dishes.map((d) => html`<li class="suggestion">${dishPhoto(d.name)}<div class="grow"><b>${foodMark(d.vegType)}<span>${dishParts(d.name).dish}</span></b>
+        <small>${facts(d.restaurantName, `about ${d.etaMinutes} min`)}</small></div><span class="price-text">${rupees(d.pricePaise)}</span>${add(d, 1, 'Add')}</li>`)}</ul></section>`)
     arrive('now', [...at('now').querySelectorAll('li')], { step: 25 })
   }
   /** An order that is still on its way is the first thing someone comes back for. */
@@ -167,8 +170,7 @@ export function explore(root) {
     const list = (await backend.orders().catch(() => null))?.orders
     if (!list || !root.isConnected) return
     const order = list.find((o) => !['DELIVERED', 'CANCELLED'].includes(o.status))
-    const fresh = patch(at('live'), order && html`<a class="live-order" href="#/orders/${order.id}"><span class="icon-spot" data-key="${order.status}">${icons[order.status]}</span>
-      <span class="grow"><b>${STATUS[order.status].title}</b><small class="clip muted">${order.restaurantName}${order.estimatedDeliveryAt && ` · around ${time(order.estimatedDeliveryAt)}`}</small></span>${icons.next}</a>`)
+    const fresh = patch(at('live'), order && html`<a class="live-order" href="#/orders/${order.id}"><span class="grow"><b data-key="${order.status}">${STATUS[order.status].title}</b><small class="clip">${order.restaurantName}</small></span>${order.estimatedDeliveryAt && html`<span class="around"><small>Around</small><b class="num">${time(order.estimatedDeliveryAt)}</b></span>`}${icons.next}</a>`)
     arrive('live', within(fresh, '.live-order'))
   }
   const setSearch = (q) => {
@@ -192,7 +194,7 @@ export function explore(root) {
       const picture = el.querySelector('.ph')
       if (picture) picture.style.viewTransitionName = 'place-photo'
     },
-    add: (el) => busy(el, 'Adding…', () => addDish({ restaurantId: el.dataset.restaurant, restaurantName: el.dataset.place, dishId: el.dataset.dish, name: el.dataset.name, quantity: Number(el.dataset.quantity) })),
+    add: (el) => adding(el, () => addDish({ restaurantId: el.dataset.restaurant, restaurantName: el.dataset.place, dishId: el.dataset.dish, name: el.dataset.name, quantity: Number(el.dataset.quantity) })),
     craving: (el) => { setSearch(el.dataset.q); showResults() },
     'clear-search': () => setSearch(''),
     open: () => { filters.openNow = !filters.openNow; load() },

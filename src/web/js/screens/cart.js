@@ -1,6 +1,6 @@
 import { backend } from '../api.js'
 import { changeQuantity, stepQuantity } from '../cart-actions.js'
-import { cartBill, checkoutSteps, emptyState, errorState, foodMark, icons, price, stepper, uncheckedNote } from '../components.js'
+import { cartBill, checkoutSteps, emptyState, errorState, facts, foodMark, icons, price, stepper, uncheckedNote } from '../components.js'
 import { busy, focusHeading, html, onActions, openDialog, patch, toast } from '../dom.js'
 import { dishParts, misfitText, openText, rupees, spice } from '../format.js'
 import { fadeAway, glide } from '../motion.js'
@@ -18,6 +18,8 @@ export function cart(root) {
   }
   function groupPanel() {
     const group = store.group
+    // Not known yet: offering to create a link would be wrong for someone who has one.
+    if (group === undefined) return ''
     if (!group || group.restaurantId !== store.cart.restaurant.id) {
       return html`<section class="panel group-panel"><h2>Order with friends</h2><p>Share a link. They add dishes to this cart, and you confirm and place the order.</p>
         <button class="btn secondary" data-action="group-start">${icons.friends}Create a link</button></section>`
@@ -52,14 +54,14 @@ export function cart(root) {
     patch(root, html`<div class="page with-side wide-side" data-key="filled"><div>
       ${checkoutSteps(0)}
       <h1>Your cart</h1>
-      <p class="muted">From <a href="#/restaurant/${data.restaurant.id}">${data.restaurant.name}</a> · ${openText(data.restaurant)}${data.restaurant.estimatedEtaMinutes && ` · about ${data.restaurant.estimatedEtaMinutes} min`}</p>
+      <div class="muted">${facts(html`From <a href="#/restaurant/${data.restaurant.id}">${data.restaurant.name}</a>`, openText(data.restaurant), data.restaurant.estimatedEtaMinutes && `About ${data.restaurant.estimatedEtaMinutes} min`)}</div>
       ${!data.restaurantOrderable && html`<p class="note warn" role="alert" data-key="shut">${data.restaurant.name} isn’t taking orders right now. Your cart is saved for later.</p>`}
       ${problems.length > 0 && html`<p class="note warn" role="alert" data-key="misfit">Some dishes don’t fit your saved preferences or what you told Genie. Remove them to continue.</p>`}
       ${uncheckedNote(data.restrictionNotice)}
       <ul class="lines">${data.items.map((item) => {
         const { dish, option } = dishParts(item.name)
         return html`<li class="line" data-key="${item.dishId}">${dishPhoto(item.name)}<div class="grow"><h2>${foodMark(item.vegType)}<span>${dish}</span></h2>
-          <p class="muted">${option} · ${spice(item.spiceLevel)} · ${rupees(item.unitPricePaise)} each</p>
+          <div class="muted">${facts(option, spice(item.spiceLevel), `${rupees(item.unitPricePaise)} each`)}</div>
           ${addedBy(item.dishId)}
           ${!item.eligible && html`<p class="warn-text">${misfitText(item, profile)}</p>`}
           <button class="link quiet" data-action="remove" data-id="${item.dishId}" aria-label="Remove ${dish}">Remove</button></div>

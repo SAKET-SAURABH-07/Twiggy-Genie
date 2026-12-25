@@ -160,6 +160,10 @@ export function answerToPending(message: string, pending: PendingApproval): Pend
   if (!text) return noOrder ? { kind: 'no' } : { kind: 'other' }
   const lines = changedLines(pending)
   const changes = quantityChangesIn(text).filter((change) => holds(change, lines.map((line) => line.name)))
+  // "₹306 theek hai … Bhel Puri quantity 2 add karo" repeats the offer in full: that amount, that dish, that number.
+  const repeated = lines.length === 1 && changes.length > 0 && !/(?<![\p{L}])(?:aur|more|another|extra|zyada|kam|less|fewer)(?![\p{L}])|और/u.test(changes.map((change) => change.clause).join(' '))
+    && changes.every((change) => change.kind !== 'fewer' && change.count === lines[0]!.quantity && (namesNothing(change.clause) || namesDish(change.clause, lines[0]!.name)))
+  if (repeated && amountAgreed(text) === pending.totalPaise) return { kind: 'yes', noOrder }
   if (changes.length > 0) {
     const [line] = lines
     const [change] = changes

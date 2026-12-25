@@ -1,7 +1,8 @@
 // State shared between screens: who is signed in and what is in the cart. Always a copy of the server's answer.
 import { backend } from './api.js'
 
-export const store = { user: null, cart: null, group: null }
+/** `group` is undefined until the server has said whether there is one, and null when there is none. */
+export const store = { user: null, cart: null, group: undefined }
 /** The restaurant card opened last: what its page can show while the menu loads. */
 export const lastPlace = {}
 const listeners = new Set()
@@ -14,7 +15,7 @@ const notify = () => listeners.forEach((listener) => listener())
 
 export function setUser(user) {
   store.user = user
-  if (!user) Object.assign(store, { cart: null, group: null })
+  if (!user) Object.assign(store, { cart: null, group: undefined })
   notify()
 }
 let changes = 0

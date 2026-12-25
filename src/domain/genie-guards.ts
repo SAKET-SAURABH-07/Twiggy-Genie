@@ -25,6 +25,8 @@ export function customerAskedToCancel(message: string, previousAssistantMessage:
   return agreed && lastQuestion !== undefined && /\bcancel/i.test(lastQuestion)
 }
 
+/** The rupee the ways people type it: rupees, rupay, rupaye, rupya, रुपये. */
+const RUPEE_WORD = String.raw`(?:rupees?\b|rupa(?:y[ae]?|iy[ae])\b|rupy[ae]\b|rs\b\.?|(?:रुपये|रुपए|रुपया|रुपयों|रु)(?![\u0900-\u097F])\.?)`
 const AMOUNT = String.raw`(?:₹|rs\.?|inr|rupees?)?\s*(\d{1,3}(?:,\d{2,3})+|\d{2,6})(?!\d)`
 // "under 30 minutes", "within 5 km" and "under 300 each" are not order totals.
 const NOT_A_TOTAL = String.raw`(?!\s*(?:-|to)?\s*(?:min|mins|minutes?|hrs?|hours?|km|kms|%|people|persons?|each\b|per\b|a head|(?:plates?|pieces?|pcs|guests?|friends|calories|kcal|cal|g|gms?|grams?|kg|ml)\b))`
@@ -33,7 +35,7 @@ const LIMIT_BEFORE = new RegExp(
   'i',
 )
 // The look-behind keeps "by 7:30 tak" a time.
-const LIMIT_AFTER = new RegExp(String.raw`(?<![\d:.,])${AMOUNT}\s*(?:rupees?|rs\.?)?\s*(?:se kam|ke andar|tak|max(?:imum)?|or less)\b`, 'i')
+const LIMIT_AFTER = new RegExp(String.raw`(?<![\d:.,])${AMOUNT}\s*${RUPEE_WORD}?\s*(?:(?:se kam|ke andar|tak|max(?:imum)?|or less|se (?:zyada|jyada|zyaada|upar) (?:nahi|nahin|na|mat))\b|(?:से कम|के अंदर|के अन्दर|तक|से (?:ज़्यादा|ज्यादा|ऊपर) (?:नहीं|मत))(?![\u0900-\u097F]))`, 'i')
 
 const UNITS: Record<string, number> = {
   a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15,
@@ -50,6 +52,7 @@ const THOUSANDS = new RegExp(String.raw`\b(${unit})[ -](?:thousand|hazaa?r)(?:(?
 /** "four hundred and fifty" and "teen sau" as digits, because people say prices as words, above all aloud. */
 export function pricesAsDigits(message: string): string {
   return message
+    .replace(/[०-९]/g, (digit) => String(digit.charCodeAt(0) - 0x0966))
     .replace(HUNDREDS, (_, n: string, t?: string) => String(UNITS[n.toLowerCase()]! * 100 + (t ? TENS[t.toLowerCase()]! : 0)))
     .replace(THOUSANDS, (_, n: string, rest?: string) => String(UNITS[n.toLowerCase()]! * 1000 + Number(rest ?? 0)))
 }
@@ -67,12 +70,17 @@ export function statedLimitPaise(message: string): number | null {
 export const shortRupees = (paise: number) =>
   `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })}`
 
-const PAY = String.raw`(?:₹|rs\.?|inr|rupees?)?\s*(\d{1,3}(?:,\d{2,3})+|\d{2,6})(\.\d{1,2})?(?![\d,.]*\d)\s*(?:rupees?\b|rs\b\.?|/-)?`
+const PAY = String.raw`(?:₹|rs\.?|inr|rupees?)?\s*(\d{1,3}(?:,\d{2,3})+|\d{2,6})(\.\d{1,2})?(?![\d,.]*\d)\s*(?:${RUPEE_WORD}|/-)?`
 /** Ways of saying that a named amount is acceptable. The amount is always the customer's own. */
 const ACCEPTS_AMOUNT = [
   new RegExp(String.raw`(?<![\d:.,])${PAY}\s*(?:(?:is|sounds|looks|would be|will be)\s+(?:totally |perfectly |also |absolutely )?(?:fine|ok|okay|good|acceptable|alright|all right)\b|works\b|chalega\b|(?:theek|thik|ok) hai\b|ठीक है|चलेगा)`, 'i'),
   new RegExp(String.raw`\b(?:raise|increase|extend|change|set|update|make)\s+(?:my |the |our )?(?:price |spending )?(?:limit|budget)\s+(?:up )?to\s+${PAY}`, 'i'),
   new RegExp(String.raw`\b(?:i can|i['’]?ll|i will|(?:i am |i['’]?m )?(?:happy|ok|okay) to)\s+(?:pay|spend)\s+${PAY}`, 'i'),
+]
+/** "Final total ₹306 hai, main is amount ko approve karta hoon", "₹306 total approve kiya hai", "I approve ₹306". */
+const APPROVES_AMOUNT = [
+  new RegExp(String.raw`(?<![\d:.,])${PAY}(?:\s+(?:total|amount|final|hai|is|tak))*[\s,.]*(?:(?:main|mai|mein|maine|i|is|iss|this|that|yeh|ye|amount|total|ko|pehle|hi|already)\s+)*approved?\b(?:\s+(?:kar\S*|kiya|hai|hoon|hu|hun)\b)*`, 'i'),
+  new RegExp(String.raw`\bi\s+(?:have\s+|already\s+)*approved?\s+(?:(?:the|a|this|final|total|amount|of|price)\s+)*${PAY}`, 'i'),
 ]
 const DROPS_LIMIT =
   /\b(?:forget|ignore|remove|drop) (?:the |my )?(?:price |spending )?(?:limit|budget)\b|\bno (?:price|budget|spending) limit\b|\b(?:limit|budget) (?:doesn['’]?t|does not) matter\b/i
@@ -87,16 +95,41 @@ function statedLimits(text: string): number[] {
     .map((match) => Number(match[1]!.replace(/,/g, '')) * 100).filter((paise) => paise > 0)
 }
 
+/** Every amount written as money, in paise. */
+const amountsNamed = (text: string) => [...text.matchAll(/(?:₹|\brs\.?)\s*(\d+(?:,\d+)*(?:\.\d{1,2})?)/gi)].map((match) => Math.round(Number(match[1]!.replace(/,/g, '')) * 100))
+
+/** "₹306 theek hai. ₹122 wala mat lena" also turns down another dish, named by its own price. That part, and the rest. */
+function refusedOptions(text: string): { rest: string; refused: string[] } {
+  const parts = text.split(/(?<=[.!।])\s+|\n+/)
+  const refused = parts.filter((part) => NEGATES.test(part) && /\b(?:wal[aei]|alternative|option)\b|वाल/i.test(part) && statedLimitPaise(part) === null && amountsNamed(part).length > 0)
+  return { rest: parts.filter((part) => !refused.includes(part)).join('\n'), refused }
+}
+
+/** How spicy a dish is, as the app labels it. No dish has these words in its name, so a search by name finds nothing with them. */
+export function withoutSpiceWords(dishQuery: string): string {
+  const name = dishQuery.replace(/\b(?:(?:extremely|very|extra|less|not too) )?(?:hot|spicy|mild|medium|teekh[aie]|tikh[aie])\b|\bno spice\b/gi, ' ').replace(/\s+/g, ' ').trim()
+  return name || dishQuery
+}
+
 function acceptedAmount(text: string): number | null {
   const paise = (whole: string, part = '') => Math.round(Number(`${whole.replace(/,/g, '')}${part}`) * 100)
   // "₹306 theek hai, order place mat karna" agrees to the amount. Only the order is held back.
   const held = heldBackIn(text.toLowerCase())
   if (held.noOrder || held.noNewDish) text = held.rest
+  const { rest, refused } = refusedOptions(text)
+  if (refused.length > 0) {
+    const accepted = acceptedAmount(rest)
+    return accepted !== null && !refused.some((part) => amountsNamed(part).includes(accepted)) ? accepted : null
+  }
   if (NEGATES.test(text) || UNSURE.test(text)) return null
   // "Yes, place the ₹302 order": nothing but a yes, with the amount named.
   if (isClearYes(text)) {
     const amounts = [...text.toLowerCase().matchAll(YES_AMOUNT)].map((m) => paise((m[1] ?? m[3])!, m[2] ?? m[4]))
     if (amounts.length > 0) return Math.min(...amounts)
+  }
+  for (const pattern of APPROVES_AMOUNT) {
+    const match = pattern.exec(text)
+    if (match && !/\bno\b/i.test(text)) return paise(match[1]!, match[2])
   }
   for (const clause of text.split(/,(?!\d)|[;!\n]|\bbut\b/i)) {
     if (/\bno\b/i.test(clause)) continue
@@ -225,6 +258,8 @@ export type ReplyLanguage = 'English' | 'Hinglish' | 'Hindi'
 export function replyLanguage(message: string): ReplyLanguage {
   if (/[\u0900-\u097F]/.test(message)) return 'Hindi'
   const words = message.match(HINGLISH_WORDS)?.length ?? 0
+  // "Bhel Puri 4 kar do": these are verbs no English message has.
+  if (/\b(?:kar ?do|kar ?dijiye|kijiye|karo|hata ?do|dikhao|batao|chahiye)\b/i.test(message)) return 'Hinglish'
   return words >= 2 || (words === 1 && message.trim().split(/\s+/).length <= 4) ? 'Hinglish' : 'English'
 }
 
@@ -439,6 +474,26 @@ export function agreesToSpendMore(message: string): boolean {
   return /\b(?:go(?:ing)? (?:over|above) (?:the |my )?(?:budget|limit)|(?:over|above) (?:the |my )?(?:budget|limit) is (?:fine|ok|okay)|budget se (?:zyada|upar) (?:chalega|theek hai|ok hai))\b/.test(text) && !NEGATES.test(text) && !/[?？\d]/.test(text)
 }
 
+/** Asks to look at the order being made once more. It allows a preview and nothing else. */
+export function asksToSeeOrder(message: string): boolean {
+  const text = plainText(message)
+  return !NEGATES.test(text) && (/\b(?:show|see|view)\b (?:me )?(?:my |the |that |this )?(?:order|bill|total|summary) (?:again|once more|one more time)\b/.test(text) || /\b(?:order|bill|total) (?:phir se|fir se|dobara|ek baar aur) (?:dikha\w*|batao|bataiye)/.test(text))
+}
+
+/** Only says to order what is in the cart: "order kar do", "place my order", "checkout please". Nothing about a dish or a change. */
+export function asksToOrderCart(message: string): boolean {
+  return /^(?:(?:please|ok|okay|haan|theek hai|ab|bas|now|mera|my|the|ise|isko|yeh|ye|bhai|ji|cart|ka|i want to)\s+)*(?:(?:order|checkout) (?:place )?(?:kar ?do|karo|kar ?dijiye|kar dena|karna hai)|(?:place|confirm) (?:the |my |this |an )?order|order (?:it|this|now)|check ?out|(?:ऑर्डर|आर्डर) (?:कर दो|करो|कर दीजिए|कर दें))(?:\s+(?:please|plz|now|ji|bhai|yaar|abhi))*[\s.!।]*$/.test(plainText(message).replace(/,/g, ' ').replace(/\s+/g, ' '))
+}
+
+/**
+ * A list of dishes with their names spelt out in Hindi letters. The menu is in Latin letters, so such a name can be
+ * neither checked against it nor shown as a card. Lines for the total or delivery are fine.
+ */
+export const listsNamesInHindi = (reply: string) => reply.split('\n').some((line) => {
+  const item = /^\s*(?:[-•*]|\d+[.)])\s*(.+)$/.exec(line.replace(/\*\*/g, ''))?.[1]
+  return item !== undefined && item.includes('₹') && /[\u0900-\u097F]/.test(item) && !/[A-Za-z]{3}/.test(item) && !/^(?:कुल|टोटल|डिलीवरी|डिलिवरी|सबटोटल|उप|आइटम|कीमत|खाना|आपकी|सीमा|बजट)/.test(item)
+})
+
 /** What the customer said must not happen yet, whatever else the message asks for. */
 export function heldBack(message: string): { noOrder: boolean; noNewDish: boolean } {
   const { rest, noOrder, noNewDish } = heldBackIn(plainText(message))
@@ -467,6 +522,9 @@ export function orderIntent(message: string, context: { hasCart: boolean; hasSho
 
   if (/\bcancel (?:\w+ ){0,2}order\b/.test(text)) return 'browse'
   if (NOT_YET.test(text)) {
+    // "Bhel Puri 2 add karo. ₹122 wala mat lena" still asks for the Bhel Puri.
+    const others = refusedOptions(text)
+    if (others.refused.length > 0 && others.rest.trim()) return orderIntent(others.rest, context)
     // "Quantity 2 kar do, order place mat karna" holds back the order, not the change it asks for. Only a clear
     // request survives: "I want a dosa, don't order yet" is still answered with a question.
     const { rest } = heldBackIn(text)

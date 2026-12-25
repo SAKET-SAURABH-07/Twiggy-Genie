@@ -1,9 +1,11 @@
 // The only place an order can be placed. Genie and MCP clients prepare; the customer confirms here.
 import { backend } from '../api.js'
+import { lampScene } from '../brand.js'
 import { checkoutSteps, emptyState, errorState, icons, previewBill } from '../components.js'
 import { busy, focusHeading, html, onActions, patch, toast, toastOnArrival } from '../dom.js'
 import { refreshCart, tabMemory } from '../store.js'
 import { rupees } from '../format.js'
+import { calm, splash } from '../motion.js'
 
 /** How long the server holds a price, for the bar only. Whether it has run out is always read from the order itself. */
 const HOLD_SECONDS = 600
@@ -55,8 +57,8 @@ export function review(root, { id }) {
         ${note && html`<div class="bill-row"><span><small>Note</small>${note}</span></div>`}
         ${order.highValue && html`<label class="large-order"><input type="checkbox" data-large ${accepted && html`checked`}><span>This is a large order. I’m happy to confirm a total above ₹2,000.</span></label>`}
         <div class="hold ${lastCall() && 'last-call'}"><p class="bill-note num" role="timer" data-hold>${holdText()}</p><div class="hold-bar" aria-hidden="true"><i data-hold-bar></i></div><p class="sr" role="status" data-hold-news>${news}</p></div>
-        <div class="pay"><button class="btn wide big" data-action="confirm" ${order.highValue && !accepted && html`disabled`}>Confirm order · ${rupees(order.totalPaise)}</button></div>`)}
-      <p class="muted centre">You can cancel until the kitchen starts cooking.</p></div>`)
+        <div class="pay"><button class="btn wide big" data-action="confirm" ${order.highValue && !accepted && html`disabled`}><span>Confirm order</span> <span>${rupees(order.totalPaise)}</span></button></div>`)}
+      <div class="before-yes">${lampScene()}<ul class="promise">${['This price stays the same while it is held.', 'Nothing is placed until you press Confirm.', 'You can cancel until the kitchen starts cooking.'].map((line) => html`<li>${icons.leaf}<span>${line}</span></li>`)}</ul></div></div>`)
     drawHold()
   }
 
@@ -94,8 +96,16 @@ export function review(root, { id }) {
   const finished = async (orderId) => {
     tabMemory.set('note', null)
     tabMemory.set(`chat.${order.confirmationId}`, null)
-    await refreshCart().catch(() => {})
-    location.replace(`#/orders/${orderId}?new=1`)
+    // The server has said yes: the button says so itself for a moment, on the way to the order.
+    const button = root.querySelector('[data-action=confirm]')
+    if (button) {
+      button.classList.add('ordered')
+      button.removeAttribute('aria-busy')
+      patch(button, html`${icons.check}<span>Order placed</span>`)
+      splash(button)
+    }
+    await Promise.all([refreshCart().catch(() => {}), button && !calm() && new Promise((resolve) => setTimeout(resolve, 650))])
+    if (root.isConnected) location.replace(`#/orders/${orderId}?new=1`)
   }
 
   async function confirm() {

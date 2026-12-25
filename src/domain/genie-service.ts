@@ -6,7 +6,7 @@ import { isUuid } from './auth.ts'
 import { MAX_ITEM_QUANTITY, type CartDto } from './cart-service.ts'
 import { confirmFromChat, type AwaitingYes } from './chat-checkout.ts'
 import { quantityChangesIn, unclearChange } from './cart-request.ts'
-import { withoutFalseCartClaims } from './claims.ts'
+import { falseCancelClaimNotice, withoutClaimsOf, withoutToolNames, withoutFalseCartClaims } from './claims.ts'
 import {
   answerToPending, approvalInForce, changedLines, covers, PENDING_TTL_MS, pendingIn, pendingQuestion, quantitiesOf, settlePending,
   type PendingApproval, type Settled,
@@ -29,6 +29,10 @@ import {
   cartNowText,
   claimsCartChange,
   correctDeliveryClaim,
+  asksToOrderCart,
+  asksToSeeOrder,
+  listsNamesInHindi,
+  withoutSpiceWords,
   customerAskedToCancel,
   deniesOrders,
   dishesNamedIn,
@@ -408,6 +412,7 @@ export function buildSystemInstructions(profile: {
     '4. BUDGET vs EXPLICIT REQUEST: The saved default budget is only a soft preference. If the user explicitly requests a specific dish and/or quantity whose total exceeds that budget, honour the explicit request (subject to diet, allergen, city and open-restaurant rules), but clearly surface the conflict in your reply (e.g. "This comes to ₹3,460, which is above your usual ₹400 budget"). Never silently ignore the budget, and never refuse solely because the saved budget is lower than the explicit request.',
     '5. USER PRICE LIMITS: When the user says "under ₹X" or gives a maximum price, treat it as the final payable total including the ₹30 delivery fee. It stays in force, as shown in CURRENT STATE, until an order is placed, also for quantity changes and swaps. A yes never raises it; only the customer naming a higher amount does. When what they asked for would cost more, still call add_to_cart with the exact dish and quantity: the server asks them about the amount itself and remembers it. Do not work the total out and ask on your own. For a single item, pass maxDishPrice <= X − 30 (e.g. under ₹300 → maxDishPrice 270) to search_restaurants and pick from the returned matchingDishes before adding to cart. Never present a preview as fitting the limit when its total exceeds ₹X; if it exceeds, clearly flag that conflict and give the exact difference ("₹2 above your ₹300 limit"). Menu prices never include delivery: say "before delivery" or give the total.',
     '6. SEARCH EFFICIENTLY: Use search_restaurants with dishQuery (or query) to look up a dish by name; every search result includes matchingDishes with ids, prices and prep times. Passing dish-level filters (maxDishPrice, maxEtaMinutes, minSpiceLevel, maxSpiceLevel) narrows the eligible matchingDishes, so pick a dish from there and call add_to_cart directly — call get_menu only when you truly need the full menu. Call search_restaurants at most TWICE for one request. If a named-dish or category search returns zero matches, make exactly ONE fallback search in the customer city without dishQuery/query (keep open/diet/allergen filters), then say once that the requested dish is unavailable, offer 2-3 concrete alternatives from that fallback result matchingDishes, and ask ONE clarifying question. Do not try a chain of synonyms, open menus, or search other cities in that case. Never repeat an identical tool call while the cart/state has not changed — earlier results stay in context.',
+    '   HIDDEN DISHES: Results leave out what the customer cannot eat. If a dish they name is missing and hiddenByPreferences is above 0, do not say it is unavailable or not sold: say you do not see it among the dishes that fit their diet and allergies.',
     '7. CLEAR REQUESTS: CURRENT STATE says what this message allows, and the server refuses anything more. When it is an order, or names a dish, and that is in stock, add the item(s) and call preview_order in the same turn so the user can approve in the app. Do not stop at a recommendation when the user has already told you what to order, or said yes to adding a dish. "Suggest", "recommend", "show me" and "find" are not orders: show options, change nothing, and never say you added something. Once preview_order succeeds, stop calling tools and present the exact preview to the user.',
     '8. CART CHANGES: add_to_cart adds on top of what is already there. To change a quantity ("make it two", "just one") call update_cart_item with the exact new quantity; quantity 0 removes a dish. To swap a dish ("less spicy"), remove the old one after adding the new one. A cart holds one restaurant: if add_to_cart returns CART_RESTAURANT_MISMATCH, explain and ask whether to start a new cart. If the user has already said to switch restaurants, call clear_cart and continue.',
     '9. AMBIGUOUS REQUESTS: If the request is genuinely vague (e.g. "something nice", "surprise me", "order something good", or "make it two" with an empty cart), ask ONE short clarifying question before adding items; the cuisines sold here are North Indian, South Indian, Chinese, Biryani, Street Food, Seafood, Healthy and Desserts, so suggest no others. Naming a diet, cuisine, category or price ("jain food", "chinese", "a dessert under 150") is NOT vague: search at once. If they said "get me", "order" or "add", choose the best match, add it and call preview_order; otherwise show 2-3 options and ask which one to add.',
@@ -416,6 +421,7 @@ export function buildSystemInstructions(profile: {
     '12. TOOL ARGUMENTS: Always pass strict JSON types (use true/false for booleans like openNow/isOpen, never 1/0; use numbers for prices/quantities/spice levels).',
     '13. STYLE: Friendly, short and structured. Use ₹ for prices. Never show confirmation IDs, dish IDs or tool names; the app shows a review button by itself. Reply in the language named in CURRENT STATE. Hinglish means Hindi in Latin letters. The app takes no payments: never mention paying, charges to a card or refunds.',
     '14. ORDERS: Real orders are listed in CURRENT STATE or returned by list_orders and track_order. Answer questions about an order only from those. If an order is listed there, it was really placed: never say it was not. Report the status as given; it is order status, not live courier location. Call cancel_order only when the user clearly asks to cancel.',
+    '17. ONLY FOOD ORDERING: You help with food, restaurants, carts and orders here, and nothing else. Answer greetings. If they ask what you can do, tell them: find dishes by taste, budget, time, diet and allergies, fill and change the cart, prepare an order for them to confirm, track it and cancel it. For anything unrelated (code, homework, essays, news, general advice) do not answer it, not even partly: say in one short sentence that you can only help with ordering food, then ask what they would like to eat.',
     '16. MEMORY: "my usual", "the same as last time" or "your usual from X?" refers to the past orders in CURRENT STATE. Add usualDishes with their usual quantity, then preview_order. If there are no past orders, say so and ask what they like. For open requests you may mention the usual once as an option; saved diet and allergens always come first.',
     '15. "Light", "quick", "spicy", "sweet" and similar words are clear enough to act on: use spice, price and ETA filters and choose the best-rated match. Use etaMinutes (preparation plus travel) for delivery-time requests.',
   ].join('\n')
@@ -556,7 +562,7 @@ export function compactToolOutputForLlm(name: string, structured: unknown, fallb
     const history = Array.isArray(rec['history']) ? rec['history'] : undefined
     return JSON.stringify({
       order: orderForLlm(rec['order'] as OrderDto),
-      ...(history ? { history: history.map((h) => pickFields(h, ['toStatus', 'createdAt'])) } : {}),
+      ...(history ? { history: history.map((h) => ({ ...pickFields(h, ['toStatus']), at: clockForLlm((h as Record<string, unknown>)['createdAt']) })) } : {}),
     })
   }
   return fallbackText
@@ -589,13 +595,16 @@ function cartForLlm(cart: CartDto) {
   }
 }
 
+const ORDER_CLOCK = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
+/** Times are handed over as they are to be read out. Given one in UTC and one in India time, the model mixed them up. */
+const clockForLlm = (value: unknown) => (typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? ORDER_CLOCK.format(new Date(value)) : null)
 const orderForLlm = (order: OrderDto) => ({
   orderId: order.id,
   restaurant: order.restaurantName,
   status: order.status,
   total: order.total,
-  placedAt: order.createdAt,
-  estimatedDeliveryAt: order.estimatedDeliveryAt,
+  placedAt: clockForLlm(order.createdAt),
+  estimatedDeliveryAt: clockForLlm(order.estimatedDeliveryAt),
   canCancel: order.canCancel,
   items: order.items.map((i) => `${i.dishName} x${i.quantity}`),
 })
@@ -746,6 +755,21 @@ const IST_CLOCK = new Intl.DateTimeFormat('en-IN', {
   hour12: true,
 })
 
+/** Where an order is, said from its row, for a question the model did not answer. */
+const ORDER_NOW: Record<string, Record<ReturnType<typeof replyLanguage>, string>> = {
+  PLACED: { English: 'is placed and waiting for the restaurant to accept it', Hinglish: 'place ho gaya hai, restaurant ke jawab ka intezaar hai', Hindi: 'प्लेस हो गया है, रेस्टोरेंट के जवाब का इंतज़ार है' },
+  ACCEPTED: { English: 'has been accepted by the restaurant', Hinglish: 'restaurant ne accept kar liya hai', Hindi: 'रेस्टोरेंट ने स्वीकार कर लिया है' },
+  PREPARING: { English: 'is being prepared', Hinglish: 'ban raha hai', Hindi: 'बन रहा है' },
+  OUT_FOR_DELIVERY: { English: 'is out for delivery', Hinglish: 'delivery ke liye nikal chuka hai', Hindi: 'डिलीवरी के लिए निकल चुका है' },
+  DELIVERED: { English: 'has been delivered', Hinglish: 'deliver ho chuka hai', Hindi: 'डिलीवर हो चुका है' },
+  CANCELLED: { English: 'was cancelled', Hinglish: 'cancel ho chuka hai', Hindi: 'रद्द हो चुका है' },
+}
+function orderNowText(order: OrderDto, language: ReturnType<typeof replyLanguage>): string | null {
+  const state = ORDER_NOW[order.status]?.[language]
+  if (!state) return null
+  return { English: `Your order from ${order.restaurantName} ${state}.`, Hinglish: `${order.restaurantName} se aapka order ${state}.`, Hindi: `${order.restaurantName} से आपका ऑर्डर ${state}।` }[language]
+}
+
 /**
  * Facts read from the server at the start of every turn. The model sees current truth instead of
  * inferring it from old chat text, which is how it knows about an order approved in the app.
@@ -767,7 +791,7 @@ function describeState(input: {
   quantities: Array<{ dishId: string; name: string; quantity: number }>
 }): string {
   const lines = ['CURRENT STATE (read from the server just now; trust this over earlier messages):']
-  lines.push(`- Reply language for this message: ${replyLanguage(input.message)}`)
+  lines.push(`- Reply language for this message: ${{ English: 'English', Hinglish: 'Hinglish', Hindi: 'Hindi, written in Devanagari (हिंदी), but every dish and restaurant name exactly as the tools give it, in Latin letters' }[replyLanguage(input.message)]}`)
   if (!customerAskedToCancel(input.message, null)) {
     lines.push(`- This message is: ${input.noOrder && input.intent === 'order' ? 'a change to the cart ONLY. Make the change, then show the cart and its total.' : INTENT_MEANING[input.intent]}`)
   }
@@ -1264,7 +1288,7 @@ export async function runGenieTurn(
   let addedNamedDish = false
   let tookOut = false
   const notUndone = new Map<string, number>()
-  const mayPrepare = () => !noOrder && (intent === 'order' || intent === 'remove' || addedNamedDish)
+  const mayPrepare = () => !noOrder && (intent === 'order' || intent === 'remove' || addedNamedDish || asksToSeeOrder(trimmedMessage))
   const wasNamed = (dish: string) => addedDishAllowed(intent, trimmedMessage, dish, previousReply)
 
   const instructions = buildSystemInstructions(
@@ -1338,6 +1362,7 @@ export async function runGenieTurn(
   let ran = { name: '', args: {} as Record<string, unknown> }
   const callToolGuarded = async (tool: string, given: Record<string, unknown>): Promise<McpToolCallResult> => {
     let [name, args] = [tool, given]
+    if (typeof args['dishQuery'] === 'string') args = { ...args, dishQuery: withoutSpiceWords(args['dishQuery']) }
     ran = { name, args }
     if (name === 'cancel_order' && !customerAskedToCancel(trimmedMessage, lastAssistant?.content ?? null)) {
       return toolFailure(
@@ -1630,7 +1655,7 @@ export async function runGenieTurn(
         allergy: saidNow.length > 0 || /allerg|\bavoid|\bsafe\b|contain|ingredient|एलर्जी/i.test(trimmedMessage),
         diet: saidNow.length > 0 || /\bdiet|\bveg|\bjain\b/i.test(trimmedMessage) || foodsOutsideDiet(trimmedMessage, profile.dietaryPreference).length > 0,
       })) return null
-      if (hasUnverifiedFood(text, knownFood(), true)) return null
+      if (hasUnverifiedFood(text, knownFood(), true) || listsNamesInHindi(text)) return null
       const didChange = toolEvents.some((e) => e.ok && e.name !== 'view_cart' && (CART_TOOLS.has(e.name) || e.name === 'preview_order'))
       if (!didChange && claimsCartChange(text)) return null
       if (falseOrderClaimNotice(text, (recentOrders?.length ?? 0) > 0, preview !== null, trimmedMessage)) return null
@@ -1905,7 +1930,7 @@ export async function runGenieTurn(
 
   // The same check for a finished reply: a restaurant, dish or price nobody retrieved is never shown.
   let refusedReply = ''
-  if (ending === 'finished' && !over && finalReply && hasUnverifiedFood(finalReply, knownFood())) {
+  if (ending === 'finished' && !over && finalReply && (hasUnverifiedFood(finalReply, knownFood()) || listsNamesInHindi(finalReply))) {
     refusedReply = finalReply
     finalReply = incompleteReplyText({ ...(await readFacts()), unverified: true }, replyLanguage(trimmedMessage))
   }
@@ -1919,6 +1944,15 @@ export async function runGenieTurn(
   // Told not to order yet, Genie does not ask to. The rest of what it says stays.
   if (noOrder && !over) finalReply = withoutOrderQuestion(finalReply) || cartSentence()
   if (!preview && !over && !noOrder && !mayPrepare() && withoutOrderQuestion(finalReply) !== finalReply && (knownCart?.items.length ?? 0) > 0) notAsked(null)
+  // "Order kar do" with a full cart asks for the bill and the yes button. A reply without them is a dead end.
+  if (!preview && !over && !noOrder && mayPrepare() && !chatRules.unspecified && ending === 'finished' && asksToOrderCart(trimmedMessage) && (knownCart?.items.length ?? 0) > 0) {
+    const prepared = await callForReply('preview_order', {})
+    if (prepared?.ok && isPreviewDto(prepared.structured)) {
+      preview = prepared.structured
+      finalReply = cartNowText({ items: knownCart!.items, restaurant: knownCart!.restaurant?.name ?? '', totalPaise: knownCart!.totalPaise }, replyLanguage(trimmedMessage))
+      await emit(options.onEvent, { type: 'preview', preview })
+    }
+  }
   if (!preview && !over && !noOrder && (mayPrepare() || !unasked) && withoutOrderQuestion(finalReply) !== finalReply) {
     const prepared = knownCart && knownCart.items.length > 0 ? await callForReply('preview_order', {}) : null
     if (prepared?.ok && isPreviewDto(prepared.structured)) {
@@ -2107,7 +2141,15 @@ export async function runGenieTurn(
   if (unasked && !over && !preview && !addedNamedDish && !tookOut) {
     const language = replyLanguage(trimmedMessage)
     const honest = claimsCartChange(finalReply) ? '' : withoutOrderQuestion(finalReply)
-    if (honest !== finalReply || !/[?？]/.test(honest)) {
+    // They asked about an order, and it was read in this turn: that is the answer, not a line about the cart.
+    const read = toolEvents.findLast((e) => e.ok && e.name === 'track_order')?.result as { order?: OrderDto } | undefined
+    const listed = toolEvents.findLast((e) => e.ok && e.name === 'list_orders')?.result as { orders?: OrderDto[] } | undefined
+    const order = ABOUT_ORDERS.test(trimmedMessage) ? read?.order ?? listed?.orders?.[0] : undefined
+    const whereItIs = order ? orderNowText(order, language) : null
+    if (whereItIs && honest === '') {
+      finalReply = whereItIs
+      replaced = true
+    } else if (!(whereItIs && honest === finalReply) && (honest !== finalReply || !/[?？]/.test(honest))) {
       const offer = unasked.offer && unasked.offer.what === '' && honest === '' && intent !== 'browse' ? unasked.offer : unasked.offer?.kind === 'dish' ? unasked.offer : firstFound(toolEvents)
       const nothingYet = { English: 'I have not added anything yet.', Hinglish: 'Abhi maine kuch add nahi kiya hai.', Hindi: 'मैंने अभी कुछ नहीं जोड़ा है।' }[language]
       finalReply = [honest || nothingYet, /[?？]/.test(honest) ? '' : askFirstText(offer, language)].filter(Boolean).join(honest ? '\n\n' : ' ')
@@ -2206,9 +2248,19 @@ export async function runGenieTurn(
       closing = question
     }
   }
+  // Only what the server knows makes "placed" or "cancelled" true. The sentence goes, and the correction says so.
+  const notPlaced = falseOrderClaimNotice(replaced ? modelWording : finalReply, (recentOrders?.length ?? 0) > 0, preview !== null, trimmedMessage)
+  const refusedCancel = toolEvents.some((e) => e.name === 'cancel_order' && !e.ok && JSON.stringify(e.result ?? null).includes('CUSTOMER_MUST_ASK_TO_CANCEL'))
+  const someCancelled = lostCalls.size > 0 || toolEvents.some((e) => e.name === 'cancel_order' && e.ok)
+    || (!refusedCancel && (recentOrders === null || JSON.stringify([recentOrders, toolEvents.map((e) => (e.ok ? e.result : null))]).includes('CANCELLED')))
+  const notCancelled = falseCancelClaimNotice(finalReply, someCancelled, replyLanguage(trimmedMessage))
+  if (notPlaced) finalReply = withoutClaimsOf('placed', finalReply)
+  if (notCancelled) finalReply = withoutClaimsOf('cancelled', finalReply)
+  if (withoutToolNames(finalReply) !== finalReply) finalReply = withoutToolNames(finalReply) || (preview || notPlaced || notCancelled ? '' : inLanguage('What would you like to do next?', 'Ab aap kya karna chahenge?', 'अब आप क्या करना चाहेंगे?'))
   const notices = [
     previewAdvisoryNotice(finalReply, preview, profile.defaultBudget, preview && covers(approved, preview.snapshot.items.map((i) => ({ dishId: i.dish_id, quantity: i.quantity })), preview.totalPaise) ? null : limitPaise),
-    falseOrderClaimNotice(replaced ? modelWording : finalReply, (recentOrders?.length ?? 0) > 0, preview !== null, trimmedMessage),
+    notPlaced,
+    notCancelled,
     toldBefore ? null : aboutFood || cannotCheck.length > chatRules.unsupported.length || (cannotCheck.length > 0 && finalReply !== modelReply) ? uncheckedNotices(modelReply, finalReply) : null,
     proven.recipe ? noRecipeNotice(replyLanguage(trimmedMessage)) : null,
     unprovenNotice,

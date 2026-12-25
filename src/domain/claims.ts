@@ -72,3 +72,42 @@ export function withoutFalseCartClaims(reply: string, before: Line[], after: Lin
   }).join('\n').trim()
   return { text: removed ? text : reply, removed }
 }
+
+/** Says an order was placed, or cancelled. "It can't be cancelled" and "if it is cancelled" say neither. */
+const ORDER_CLAIMS = {
+  placed: /\border (?:has been|is|was|is now) (?:now |successfully )*(?:placed|confirmed)\b|\b(?:i|we)(?:['’]ve| have)? (?:just |successfully )*placed (?:your|the|an|this) order\b|\border (?:placed|confirmed)(?: successfully)?(?:[.!]|$)/i,
+  cancelled: /\b(?:i|we)(?:['’]ve| have)? (?:just |now |already |successfully )*cancel+ed\b|\border\b[^.!?]{0,60}\b(?:has been|is|was|is now) (?:now |successfully )*cancel+ed\b|^\W*(?:done\W+|ok\W+)?cancel+ed\b(?! orders?\b)|\bcancel (?:kar ?diya|kar ?di|ho ?gay[ai])\b|(?:रद्द|कैंसिल) (?:कर दिया|कर दी|हो गया|हो गई)/i,
+}
+const claims = (kind: keyof typeof ORDER_CLAIMS, sentence: string) =>
+  ORDER_CLAIMS[kind].test(sentence) && !/[?？]/.test(sentence) && !NEGATED.test(sentence) && !/\bno orders?\b/i.test(sentence) && !SUPPOSES.test(sentence)
+const sentencesOf = (line: string) => line.split(/(?<=[.!?।][)*_"']*)\s+/)
+
+/** The reply without the sentences that say an order was placed, or cancelled. For when it is known not to be so. */
+export function withoutClaimsOf(kind: keyof typeof ORDER_CLAIMS, reply: string): string {
+  return reply.split('\n').flatMap((line) => {
+    const sentences = sentencesOf(line)
+    const kept = sentences.filter((sentence) => !claims(kind, sentence))
+    return kept.length === sentences.length ? [line] : /[\p{L}\p{N}]/u.test(kept.join(' ')) ? [kept.join(' ')] : []
+  }).join('\n').trim()
+}
+
+const TOOL_NAME = /\b(?:whoami|search_restaurants|get_menu|add_to_cart|view_cart|preview_order|place_order|track_order|cancel_order|list_orders|get_usual_order|update_cart_item|clear_cart)\b|\b(?:confirmationId|dishId|restaurantId|orderId|hiddenByPreferences|matchingDishes|openNow|maxTotal|maxDishPrice|usualDishes)\b/
+
+/** The reply without the sentences that speak of the app's inner workings. A customer has no use for the name of a tool. */
+export function withoutToolNames(reply: string): string {
+  if (!TOOL_NAME.test(reply)) return reply
+  return reply.split('\n').flatMap((line) => {
+    const kept = sentencesOf(line).filter((sentence) => !TOOL_NAME.test(sentence)).join(' ')
+    return kept || !line ? [kept] : []
+  }).join('\n').trim()
+}
+
+/** The correction for a reply that says an order was cancelled when none was. Empty when there is nothing to correct. */
+export function falseCancelClaimNotice(reply: string, cancelled: boolean, language: 'English' | 'Hinglish' | 'Hindi'): string {
+  if (cancelled || !reply.split('\n').flatMap(sentencesOf).some((sentence) => claims('cancelled', sentence))) return ''
+  return {
+    English: 'To be clear, no order was cancelled. If you want to cancel one, tell me which.',
+    Hinglish: 'Maine koi order cancel nahi kiya hai. Cancel karna ho toh bataiye kaunsa.',
+    Hindi: 'मैंने कोई ऑर्डर रद्द नहीं किया है। रद्द करना हो तो बताइए कौन सा।',
+  }[language]
+}

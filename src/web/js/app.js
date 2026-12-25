@@ -1,10 +1,12 @@
 // Starts the app: finds out who is signed in, draws the frame, and shows the screen for the address (#/…).
 import { backend, getToken, whenSignedOut } from './api.js'
 import { hideToast, html, onActions, paint, patch, toast, toastOnArrival } from './dom.js'
-import { flame, icons, thali } from './components.js'
+import { foot } from './brand.js'
+import { icons, logo, thali } from './components.js'
 import { STATUS } from './format.js'
 import { onOrderUpdate, startLive, stopLive } from './live.js'
-import { transition } from './motion.js'
+import { received, transition } from './motion.js'
+import { followScroll } from './scroll.js'
 import { cartCount, refreshCart, setGroup, setUser, store, subscribe } from './store.js'
 import { account } from './screens/account.js'
 import { cart } from './screens/cart.js'
@@ -32,6 +34,7 @@ const TAB_OF = { restaurant: 'explore', review: 'cart' }
 const main = document.getElementById('main')
 const header = document.getElementById('header')
 const tabbar = document.getElementById('tabbar')
+const footer = document.getElementById('foot')
 let leave = null
 let current = ''
 let afterSignIn = '#/explore'
@@ -45,6 +48,8 @@ function parseAddress() {
 /** The tab before this one. From a page without a tab, the marker appears under the new tab instead of sliding to it. */
 let tabNow = -1
 let tabBefore = -1
+/** How many dishes were in the cart when the frame was last drawn. Unknown until the cart has been read once. */
+let held = null
 function drawFrame() {
   const user = store.user
   const active = TAB_OF[current] ?? current
@@ -56,13 +61,16 @@ function drawFrame() {
     tab.route === 'cart' && count > 0 && html`<b class="count num" data-key="${count}" aria-label="${count} in cart">${count}</b>`}</a>`
   // Updated in place, so the marker can slide from one tab to the next.
   patch(header, html`<div class="header band">
-    <a class="logo" href="#/${user ? 'explore' : 'welcome'}">${flame()}<span>Twiggy Genie</span></a>
+    <a class="logo" href="#/${user ? 'explore' : 'welcome'}">${logo()}</a>
     ${user && html`<nav class="tabs" aria-label="Main" data-at="${at}" data-from="${tabBefore}">${TABS.map((tab) => link(tab, tab.label))}</nav>
       <a class="where" href="#/account">${icons.pin}<span><small>Delivering to</small><span class="clip">${user.profile.deliveryAddress}, ${user.profile.city}</span></span></a>
       <a class="avatar" href="#/account" aria-label="Your account">${user.profile.name.trim()[0]?.toUpperCase()}</a>`}
   </div>`)
   Object.assign(tabbar.dataset, { at, from: tabBefore })
   patch(tabbar, user ? TABS.map((tab) => link(tab, tab.short ?? tab.label)) : '')
+  // Something landed in the cart, whoever put it there.
+  if (held !== null && count > held) received([...document.querySelectorAll('.count')].find((el) => el.checkVisibility()))
+  held = store.cart ? count : null
 }
 
 async function show() {
@@ -90,6 +98,8 @@ async function show() {
   root.className = 'view'
   main.append(root)
   leave = SCREENS[name](root, { id, query }) ?? null
+  footer.hidden = name === 'genie'
+  paint(footer, footer.hidden ? '' : foot(Object.keys(SCREENS).indexOf(name), Boolean(store.user), logo(), name === 'explore'))
   const title = root.querySelector('h1')?.textContent
   document.title = title ? `${title} · Twiggy Genie` : 'Twiggy Genie'
   if (changed) main.focus({ preventScroll: true })
@@ -103,7 +113,7 @@ function followUser() {
   liveFor = id
   if (!id) return stopLive()
   startLive()
-  backend.group().then((result) => setGroup(result.group), () => {})
+  backend.group().then((result) => setGroup(result.group ?? null), () => setGroup(store.group ?? null))
 }
 
 // Wherever the customer is, tell them when their order moves. The chat and the order page show it themselves.
@@ -148,4 +158,5 @@ async function start() {
   await show()
 }
 
+followScroll()
 start()

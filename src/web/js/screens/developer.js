@@ -1,5 +1,6 @@
 // Tools for judges and developers: a fresh evaluation user, a pasted token, and MCP connection details.
 import { backend, getToken, setToken } from '../api.js'
+import { pageHead } from '../components.js'
 import { busy, html, onActions, paint, toast } from '../dom.js'
 import { store } from '../store.js'
 import { allergenChoices, citySelect, dietChoices, enter } from './welcome.js'
@@ -11,8 +12,7 @@ export function developer(root) {
   function draw() {
     const token = getToken()
     paint(root, html`<div class="page narrow">
-      <div class="page-head"><h1>Developer access</h1>
-      <p class="muted">Creates real users and orders in this server’s database. Nothing here skips a safety rule.</p></div>
+      ${pageHead('Developer access', 'Creates real users and orders in this server’s database. Nothing here skips a safety rule.')}
       <div class="settings">
       <section class="panel"><h2>Fresh evaluation user</h2>
         <form data-submit="create" class="stack">

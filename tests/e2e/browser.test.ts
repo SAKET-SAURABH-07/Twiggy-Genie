@@ -2043,6 +2043,345 @@ test('audit: an older cart that arrives late on the live stream never undoes a p
   await page.context().close()
 })
 
+test('screens: the opening plays once per tab, moves the logo into the header, and never stands in the way', async () => {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 860 } })
+  const watch = async () => {
+    const page = await context.newPage()
+    page.setDefaultTimeout(10_000)
+    page.on('pageerror', (error) => problems.push(`page error: ${error.message}`))
+    page.on('console', (message) => { if (message.type() === 'error') problems.push(message.text()) })
+    return page
+  }
+  const page = await watch()
+  await page.goto(base)
+  await page.locator('.opening svg').waitFor()
+  assert.equal(await page.locator('.opening').getAttribute('aria-hidden'), 'true')
+  await page.locator('.opening').waitFor({ state: 'detached' })
+  await page.locator('#header .wordmark').waitFor()
+  await page.getByRole('link', { name: 'Twiggy Genie' }).waitFor()
+  await page.reload()
+  await page.getByRole('heading', { name: 'Welcome back' }).waitFor()
+  assert.equal(await page.locator('.opening').isVisible(), false, 'not again in the same tab')
+  // A key ends it at once, and still does what it does.
+  const second = await watch()
+  await second.goto(base, { waitUntil: 'domcontentloaded' })
+  await second.locator('.opening svg').waitFor()
+  const from = Date.now()
+  await second.keyboard.press('Tab')
+  await second.locator('.opening').waitFor({ state: 'detached' })
+  assert.ok(Date.now() - from < 1200, 'a key press ends it')
+  // A link to one thing goes straight to it.
+  const third = await watch()
+  await third.goto(`${base}#/credits`)
+  await third.locator('#header .wordmark').waitFor()
+  assert.equal(await third.locator('.opening').isVisible(), false)
+  await context.close()
+  const calm = await browser.newContext({ reducedMotion: 'reduce' })
+  const still = await calm.newPage()
+  await still.goto(base)
+  await still.locator('.opening svg').waitFor()
+  assert.equal(await still.evaluate(() => document.querySelector('.opening')!.getAnimations({ subtree: true }).length), 0, 'nothing moves when less motion is asked for')
+  await still.locator('.opening').waitFor({ state: 'detached' })
+  await calm.close()
+})
+
+test('Genie: while it works the chat shows the step it is on and what the finished ones found', async () => {
+  const token = await newUser()
+  const gates = [0, 1, 2].map(() => { let open = () => {}; const wait = new Promise<void>((resolve) => { open = resolve }); return { wait, open } })
+  script = async ({ outputs }) => {
+    await gates[outputs.length]?.wait
+    return outputs.length === 0 ? { tools: [{ name: 'search_restaurants', args: { city: 'Hyderabad', dishQuery: 'biryani', openNow: true } }] }
+      : outputs.length === 1 ? { tools: [{ name: 'add_to_cart', args: { dishId: outputs[0].restaurants[0].matchingDishes[0].id } }] }
+      : { text: 'Your biryani is in the cart.' }
+  }
+  const page = await openPage(token)
+  await page.goto(`${base}#/genie`)
+  await page.getByLabel('Message Genie').fill('add one biryani')
+  await page.keyboard.press('Enter')
+  await page.locator('.doing', { hasText: 'Thinking…' }).waitFor()
+  assert.equal(await page.locator('.did li').count(), 0, 'no step is shown before there is one')
+  gates[0]!.open()
+  await page.locator('.doing', { hasText: 'Collecting the dishes that fit you…' }).waitFor()
+  assert.match(await page.locator('.did').innerText(), /Looked through restaurants\s+Biryani, open now, in Hyderabad · \d+ places?/)
+  await page.locator('.doing', { hasText: /\d+s/ }).waitFor()
+  gates[1]!.open()
+  await page.locator('.doing', { hasText: 'Checking your cart and total…' }).waitFor()
+  assert.equal(await page.locator('.did li').count(), 2)
+  assert.doesNotMatch(await page.locator('.reply').innerText(), /search_restaurants|add_to_cart|dishId/)
+  assert.equal(await page.locator('.turn-card').count(), 0, 'the cart card waits for the reply')
+  gates[2]!.open()
+  await page.getByText('Your biryani is in the cart.').first().waitFor()
+  await page.locator('.turn-card').waitFor()
+  assert.equal(await page.locator('.at-work').count(), 0)
+  await page.getByText('How Genie got here: 2 steps').waitFor()
+  await page.context().close()
+})
+
+/** Watches for thrown leaves, which clear themselves away before a test could look for them. */
+const watchLeaves = (page: Page) => page.evaluate(() => {
+  const w = window as any
+  w.leaves = []
+  new MutationObserver((changes) => changes.forEach((c) => c.addedNodes.forEach((n) => {
+    if (n instanceof HTMLElement && n.classList.contains('splash')) w.leaves.push({ bits: n.querySelectorAll('.bit').length, placed: Boolean(document.querySelector('.ordered')) || location.hash.includes('/orders/') })
+  }))).observe(document.body, { childList: true })
+})
+
+test('screens: leaves fly when the server has placed the order, and never when it has not', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const page = await openPage(token)
+  await page.goto(`${base}#/review`)
+  await page.locator('[data-action=confirm]').waitFor()
+  await watchLeaves(page)
+  // Refused: the button must not claim anything.
+  await page.route('**/api/orders', (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":{"code":"UNAVAILABLE","message":"Please try again."}}' }) : route.fallback()))
+  await page.route('**/api/orders/**', (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":{"code":"UNAVAILABLE","message":"Please try again."}}' }) : route.fallback()))
+  await page.locator('[data-action=confirm]').click()
+  await page.waitForTimeout(900)
+  assert.deepEqual(await page.evaluate(() => (window as any).leaves), [])
+  assert.equal(await page.locator('.ordered').count(), 0)
+  assert.equal((await api('/api/orders', token)).orders.length, 0)
+  await page.unrouteAll()
+  problems.splice(0, problems.length, ...problems.filter((p) => !/503/.test(p)))
+  await page.goto(`${base}#/cart`)
+  await page.goto(`${base}#/review`)
+  await page.locator('[data-action=confirm]').click()
+  await page.locator('.timeline').waitFor()
+  const leaves = await page.evaluate(() => (window as any).leaves)
+  assert.equal(leaves.length, 1, 'one splash for one order')
+  assert.ok(leaves[0].placed && leaves[0].bits > 20)
+  assert.equal((await api('/api/orders', token)).orders.length, 1)
+  await page.waitForFunction(() => !document.querySelector('.splash'))
+  await page.context().close()
+})
+
+test('screens: with less motion asked for, no leaves fly and scrolling moves nothing', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const page = await openPage(token)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto(`${base}#/explore`)
+  await page.locator('.cards .card').first().waitFor()
+  await watchMoves(page)
+  await page.mouse.wheel(0, 1500)
+  await page.waitForTimeout(400)
+  assert.deepEqual((await moves(page)).map((m) => m.on), [])
+  assert.equal(await page.evaluate(() => (document.querySelector('.hero .thali') as HTMLElement).style.rotate), '')
+  await watchLeaves(page)
+  await page.goto(`${base}#/review`)
+  await page.locator('[data-action=confirm]').click()
+  await page.locator('.timeline').waitFor()
+  assert.deepEqual(await page.evaluate(() => (window as any).leaves), [])
+  await page.context().close()
+})
+
+test('screens: parts of a page arrive as you scroll to them, fully visible throughout, and then keep still', async () => {
+  const page = await openPage(await newUser())
+  await page.goto(`${base}#/explore`)
+  await page.locator('.cards .card').first().waitFor()
+  await page.waitForTimeout(700)
+  await watchMoves(page)
+  for (let i = 0; i < 8; i++) { await page.mouse.wheel(0, 500); await page.waitForTimeout(90) }
+  const seen = await moves(page)
+  assert.ok(seen.some((m) => m.on.startsWith('LI.')) && seen.some((m) => /quote|foot|wish/.test(m.on)), JSON.stringify(seen.map((m) => m.on)))
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.cards > li')].every((el) => getComputedStyle(el).opacity === '1')), true)
+  await page.waitForTimeout(1300)
+  assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length), 0)
+  await page.mouse.wheel(0, -5000)
+  await page.waitForTimeout(200)
+  await moves(page)
+  await page.mouse.wheel(0, 2500)
+  await page.waitForTimeout(300)
+  assert.deepEqual((await moves(page)).filter((m) => m.on.startsWith('LI.')), [], 'nothing arrives twice')
+  await page.context().close()
+})
+
+test('screens: every page but the chat ends with the name and a quote that names its book', async () => {
+  const token = await newUser()
+  const page = await openPage(token)
+  for (const address of ['#/explore', '#/restaurant/R058', '#/cart', '#/orders', '#/account', '#/credits', '#/developer']) {
+    await page.goto(base + address)
+    await page.locator('main h1').first().waitFor({ state: 'attached' })
+    assert.equal(await page.locator('#foot .wordmark').isVisible(), true, address)
+    assert.match(await page.locator('#foot figcaption').innerText(), /^(George Bernard Shaw, Man and Superman|Virginia Woolf, A Room of One’s Own|Jean Anthelme Brillat-Savarin, The Physiology of Taste)$/)
+  }
+  await page.goto(`${base}#/genie`)
+  await page.locator('.starters').waitFor()
+  assert.equal(await page.locator('#foot').isVisible(), false)
+  await page.context().close()
+})
+
+test('Genie: a dish card turns over to what the menu records, by mouse and by keyboard, and only its open side can be reached', async () => {
+  const token = await newUser()
+  const page = await openPage(token)
+  let dish: any
+  script = ({ outputs }) => {
+    if (outputs.length === 0) return { tools: [{ name: 'get_menu', args: { restaurantId: 'R058' } }] }
+    dish = outputs[0].items.find((d: any) => d.allergens?.length) ?? outputs[0].items[0]
+    return { text: `**${dish.name}** at ${outputs[0].restaurant.name}: ₹${Number(dish.price)}, about ${dish.etaMinutes} min` }
+  }
+  await page.goto(`${base}#/genie`)
+  await page.getByLabel('Message Genie').fill('What do they have?')
+  await page.keyboard.press('Enter')
+  const card = page.locator('.suggestion')
+  await card.waitFor()
+  await page.waitForTimeout(700)
+  assert.equal(await card.count(), 1, 'one card for the one dish that was returned')
+  assert.match(await card.locator('.front').innerText(), new RegExp(`₹${Number(dish.price)}`))
+  assert.deepEqual(await card.locator('.face').evaluateAll((list) => list.map((el) => (el as HTMLElement).inert)), [false, true])
+  await page.getByRole('button', { name: `About ${dish.name}` }).click()
+  await page.waitForTimeout(600)
+  assert.deepEqual(await card.locator('.face').evaluateAll((list) => list.map((el) => (el as HTMLElement).inert)), [true, false])
+  assert.match(await card.locator('.behind').innerText(), dish.allergens?.length ? /Contains / : /No listed allergens/)
+  assert.equal(await focused(page), `Back to ${dish.name}`)
+  await page.keyboard.press('Enter')
+  assert.equal(await focused(page), `About ${dish.name}`)
+  await page.getByRole('button', { name: /^Add / }).click()
+  await card.locator('.stepper').waitFor()
+  assert.equal((await api('/api/cart', token)).items[0].dishId, dish.id)
+  await page.context().close()
+})
+
+test('screens: an allergy saved elsewhere is shown on the account page, and saving something else never removes it', async () => {
+  const token = await newUser({ allergens: ['soy'] })
+  const page = await openPage(token)
+  await page.goto(`${base}#/genie`)
+  await page.locator('.starters').waitFor()
+  // What leaving the chat before its last message looks like: the server has saved the allergy and this page was not told.
+  await api('/api/me', token, 'PATCH', { allergens: ['soy', 'peanut'] })
+  await page.goto(`${base}#/account`)
+  assert.equal(await page.getByLabel('Peanut').isChecked(), true)
+  assert.equal(await page.getByLabel('Soy').isChecked(), true)
+  // Saved in another tab while this form is already open.
+  await api('/api/me', token, 'PATCH', { allergens: ['soy', 'peanut', 'egg'] })
+  await page.getByLabel('Name').fill('Asha R')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await page.getByText('Saved', { exact: true }).waitFor()
+  const { profile } = await api('/api/me', token)
+  assert.deepEqual([profile.name, [...profile.allergens].sort()], ['Asha R', ['egg', 'peanut', 'soy']])
+  assert.equal(await page.getByLabel('Egg', { exact: true }).isChecked(), true)
+  // What they do change is saved, also when it is taken away.
+  await page.getByLabel('Soy').uncheck({ force: true })
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await page.getByText('Saved', { exact: true }).waitFor()
+  assert.deepEqual([...(await api('/api/me', token)).profile.allergens].sort(), ['egg', 'peanut'])
+  await page.context().close()
+})
+
+test('Genie: the name of a new step fades in as words, never as a solid bar', async () => {
+  const token = await newUser()
+  const page = await openPage(token)
+  let go = () => {}
+  const held = new Promise<void>((resolve) => { go = resolve })
+  script = async () => { await held; return { text: 'Hello. What do you feel like?' } }
+  await page.goto(`${base}#/genie`)
+  await page.getByLabel('Message Genie').fill('hello there')
+  await page.keyboard.press('Enter')
+  const words = page.locator('.doing b')
+  await words.waitFor()
+  // Held halfway through its entrance, where the light over the words used to be painted without the page behind it.
+  await words.evaluate((el) => {
+    el.style.animationName = 'none'; void (el as HTMLElement).offsetWidth; el.style.animationName = ''
+    for (const a of el.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 120 }
+  })
+  const picture = (await page.screenshot({ animations: 'allow', clip: (await words.boundingBox())! })).toString('base64')
+  const blank = await page.context().newPage()
+  const share = await blank.evaluate(async (data) => {
+    const image = new Image(); image.src = `data:image/png;base64,${data}`; await image.decode()
+    const c = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d')!
+    c.drawImage(image, 0, 0)
+    const { data: px } = c.getImageData(0, 0, image.width, image.height)
+    let light = 0
+    for (let i = 0; i < px.length; i += 4) if (px[i]! + px[i + 1]! + px[i + 2]! > 200) light++
+    return light / (px.length / 4)
+  }, picture)
+  assert.ok(share > 0.02 && share < 0.5, `${Math.round(share * 100)}% of the label is light`)
+  go()
+  await page.getByText('What do you feel like?').first().waitFor()
+  await page.context().close()
+})
+
+test('Genie: Add opens into − 1 + in the same place, closes again, and nothing beside it moves', async () => {
+  for (const [width, height] of [[1360, 860], [390, 844]] as const) {
+    const token = await newUser()
+    const page = await openPage(token, width, height)
+    let dish: any
+    script = ({ outputs }) => {
+      if (outputs.length === 0) return { tools: [{ name: 'get_menu', args: { restaurantId: 'R058' } }] }
+      dish = outputs[0].items[0]
+      return { text: `**${dish.name}** at ${outputs[0].restaurant.name}: ₹${Number(dish.price)}, about ${dish.etaMinutes} min` }
+    }
+    await page.goto(`${base}#/genie`)
+    await page.getByLabel('Message Genie').fill('What do they have?')
+    await page.keyboard.press('Enter')
+    const card = page.locator('.suggestion'), add = card.getByRole('button', { name: /^Add / })
+    await add.waitFor()
+    await page.waitForTimeout(700)
+    await add.scrollIntoViewIfNeeded()
+    // A slow answer, and every frame of what is beside the button while it is waited for.
+    let refuse = true
+    await page.route('**/api/cart/items', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      return refuse ? route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":{"code":"DISH_NOT_FOUND","message":"That dish is not available."}}' }) : route.fallback()
+    })
+    await page.evaluate(() => {
+      const w = window as any, foot = document.querySelector('.flash-foot')!
+      w.places = new Set(); w.on = true
+      const look = () => {
+        const [price, control] = [...foot.children].map((el) => el.getBoundingClientRect()), box = foot.getBoundingClientRect()
+        w.places.add([price!.left, price!.top - box.top, control!.left, control!.top - box.top, control!.width, control!.height, box.height].map(Math.round).join())
+        if (w.on) requestAnimationFrame(look)
+      }
+      look()
+    })
+    await watchLeaves(page)
+    await watchMoves(page)
+    await add.click()
+    assert.equal(await add.isDisabled(), true, 'one press is one dish')
+    await page.waitForFunction(() => !document.querySelector('[data-adding]'))
+    assert.equal(await card.locator('.stepper').count() + await page.locator('[data-added]').count(), 0, 'a refusal claims nothing')
+    problems.splice(0, problems.length, ...problems.filter((p) => !/409/.test(p)))
+    refuse = false
+    await moves(page)
+    await add.click()
+    await card.locator('.stepper').waitFor()
+    const opened = await moves(page)
+    assert.ok(opened.some((m) => m.on.includes('stepper')) && opened.filter((m) => /translate/.test(m.frames) && m.on.startsWith('BUTTON')).length === 2, 'the two buttons travel out')
+    await page.waitForTimeout(500)
+    await card.getByRole('button', { name: /^(One less|Remove)/ }).click()
+    await add.waitFor()
+    // The ring takes 420 ms, and everything on a page is at rest within 700.
+    await page.waitForTimeout(700)
+    assert.deepEqual((await api('/api/cart', token)).items, [])
+    const seen = await page.evaluate(() => { const w = window as any; w.on = false; return { places: [...w.places], leaves: w.leaves.length } })
+    assert.equal(seen.places.length, 1, seen.places.join(' | '))
+    assert.equal(seen.leaves, 0, 'leaves are for a placed order only')
+    const moving = () => page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').map((a) => {
+      const effect = a.effect as KeyframeEffect, t = effect.getComputedTiming()
+      return `${(a as any).animationName ?? (a as any).transitionProperty ?? 'script'} on ${(effect.target as Element)?.className}${effect.pseudoElement ?? ''} at ${Math.round(Number(a.currentTime))} of ${t.endTime}`
+    }))
+    assert.deepEqual(await moving(), [])
+    await page.context().close()
+  }
+})
+
+test('screens: an Add button that stays says so with a tick, and only when the dish is in the cart', async () => {
+  const token = await newUser()
+  const page = await openPage(token)
+  await page.goto(`${base}#/explore`)
+  const add = page.locator('.now-list .adder').first()
+  await add.waitFor()
+  const width = (await add.boundingBox())!.width
+  await add.click()
+  await page.locator('.now-list [data-added]').waitFor()
+  assert.equal((await api('/api/cart', token)).items.length, 1)
+  assert.equal((await add.boundingBox())!.width, width)
+  await page.waitForFunction(() => !document.querySelector('[data-added]'))
+  assert.equal(await add.isEnabled(), true)
+  assert.equal(await page.locator('#thread, .thread').count(), 0, 'no bar under the header')
+  await page.context().close()
+})
+
 test('nothing above logged a browser error or broke the content security policy', () => {
   assert.deepEqual(problems, [])
 })

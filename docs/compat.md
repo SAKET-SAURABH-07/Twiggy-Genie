@@ -2,7 +2,7 @@
 
 > **Historical record** of the first MCP compatibility check (9 tools). The final check with 13 tools, on 22 December 2026,
 > passed with MCP Inspector CLI, `mcp-remote` (the Claude Desktop bridge), the official SDK v1 and v2 clients and the Vercel AI SDK, all locally.
-> A public deployment has still not been checked.
+> A public deployment was made and checked on 25 December 2026: see "Deploy" in the README.
 
 Run date: 22 December 2026. **Status: INCOMPLETE.** No HTTPS deployment, and check 5 not run.
 

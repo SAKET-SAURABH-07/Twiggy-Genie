@@ -1,7 +1,7 @@
 import { backend } from '../api.js'
 import { replaceCart } from '../cart-actions.js'
 import { onOrderUpdate, onReconnect } from '../live.js'
-import { bill, emptyState, errorState, icons, orderItems, orderBars, skeletons, thali } from '../components.js'
+import { bill, emptyState, errorState, facts, icons, orderItems, orderBars, skeletons, thali } from '../components.js'
 import { busy, html, onActions, openDialog, patch, toast, toastOnArrival, within } from '../dom.js'
 import { settle } from '../motion.js'
 import { dishParts, orderNumber, rupees, STATUS, time, when } from '../format.js'
@@ -83,7 +83,7 @@ function orderDetail(root, id, isNew) {
       <a class="crumb" href="#/orders">${icons.back}All orders</a>
       ${isNew && order.status === 'PLACED' && html`<br><span class="order-placed">${icons.check} Order placed</span>`}
       <h1 data-status>${STATUS[order.status].title}</h1><p class="sr" role="status">${news}</p>
-      <p class="muted">Order ${orderNumber(order.id)} · ${order.restaurantName}</p>
+      <div class="muted">${facts(`Order ${orderNumber(order.id)}`, order.restaurantName)}</div>
       ${ACTIVE.has(order.status) && order.estimatedDeliveryAt && html`<p class="eta">Expected around <b class="num">${time(order.estimatedDeliveryAt)}</b></p>`}
       ${order.cancellationReason && html`<p class="muted">Reason: ${order.cancellationReason}</p>`}</div>
       ${thali(SERVED[order.status], order.status === 'CANCELLED' ? 'off' : '')}

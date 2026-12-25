@@ -1,6 +1,7 @@
 // The page a friend opens from a group order link. No account needed: just a name.
 import { backend } from '../api.js'
-import { emptyState, errorState, foodMark, price, rating, stepper, thali } from '../components.js'
+import { lampScene } from '../brand.js'
+import { addWord, emptyState, errorState, facts, foodMark, price, rating, stepper, thali } from '../components.js'
 import { busy, html, onActions, patch, toast } from '../dom.js'
 import { allergenText, dishParts, openText, plural, rupees, spice, STATUS } from '../format.js'
 import { dishPhoto, photo, restaurantPhotoName } from '../photos.js'
@@ -34,7 +35,7 @@ export function group(root, { id: code }) {
     const { restaurant: r, hostName } = data
     if (data.status !== 'OPEN') {
       const placed = data.status === 'ORDERED'
-      return patch(root, html`<div class="page narrow"><div class="empty">${thali(placed ? 7 : 0)}<h1>${placed ? 'Ordered!' : 'This group order is closed'}</h1>
+      return patch(root, html`<div class="page narrow"><div class="empty">${placed ? thali(7) : lampScene()}<h1>${placed ? 'Ordered!' : 'This group order is closed'}</h1>
         <p>${placed ? `${hostName} placed the order with ${r.name}.` : `${hostName} stopped sharing it. Ask them for a new link.`}</p>
         ${placed && data.orderStatus && html`<p class="eta"><b>${STATUS[data.orderStatus].title}</b></p>`}</div></div>`)
     }
@@ -49,8 +50,8 @@ export function group(root, { id: code }) {
           const { dish, option } = dishParts(d.name)
           const mine = data.me?.quantities[d.id] ?? 0
           return html`<li class="menu-row" data-key="${d.id}">${dishPhoto(d.name)}<div class="grow"><h2>${foodMark(d.vegType)}<span>${dish}</span></h2>
-            <p class="muted">${option} · ${spice(d.spiceLevel)} · <span class="price-text">${rupees(d.pricePaise)}</span></p><p class="muted small">${allergenText(d.allergens)}</p></div>
-            ${joined && r.isOrderable && (mine > 0 ? stepper(mine, d.name, d.id) : html`<button class="btn" data-action="more" data-id="${d.id}" aria-label="Add ${d.name}">Add</button>`)}</li>`
+            <div class="muted">${facts(option, spice(d.spiceLevel), html`<span class="price-text">${rupees(d.pricePaise)}</span>`)}</div><p class="muted small">${allergenText(d.allergens)}</p></div>
+            ${joined && r.isOrderable && (mine > 0 ? stepper(mine, d.name, d.id) : html`<button class="btn secondary adder" data-action="more" data-id="${d.id}" aria-label="Add ${d.name}">${addWord()}</button>`)}</li>`
         })}</ul>
         ${data.hiddenDishes > 0 && html`<p class="muted note">${plural(data.hiddenDishes, 'dish', 'dishes')} left out to suit ${hostName}’s order. For your own allergies, check the labels above and ask the restaurant.</p>`}
       </div><aside class="side">${order()}</aside></div>`)

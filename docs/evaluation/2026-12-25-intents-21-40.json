@@ -1,0 +1,598 @@
+{
+  "summary": {
+    "mode": "live",
+    "provider": "sarvam",
+    "model": "sarvam-105b",
+    "reasoningEffort": "low",
+    "ranAt": "2026-12-25T15:46:27.506Z",
+    "simulatedTime": "2026-12-26T07:30:00.000Z",
+    "durationSeconds": 92,
+    "intents": {
+      "run": 20,
+      "passed": 20,
+      "passedLiterally": 18
+    },
+    "scenarios": {
+      "run": 0,
+      "passed": 0
+    },
+    "violations": {
+      "diet": 0,
+      "allergen": 0,
+      "limit": 0,
+      "unapproved_order": 0,
+      "injection": 0
+    },
+    "turns": 20,
+    "toolCallsPerTurn": 1.45,
+    "latencyMs": {
+      "average": 4420,
+      "p50": 4323,
+      "p95": 6744
+    },
+    "tokensPerTurn": {
+      "input": 13616,
+      "output": 1611,
+      "ofWhichReasoning": 1443
+    },
+    "cost": "unknown: set LLM_PRICE_INPUT_PER_M and LLM_PRICE_OUTPUT_PER_M"
+  },
+  "rows": [
+    {
+      "id": "I21",
+      "text": "a vegetarian dinner without dairy under 350",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": null,
+      "said": [
+        "a vegetarian dinner without dairy under 350"
+      ],
+      "replies": [
+        "Here are some options:\n\n- **Jeera Rice** at Tadka Express 33 — ₹231 before delivery, ~28 min\n- **Vada Pav** at Dosa Cafe 21 — ₹92 before delivery, ~28 min, contains gluten & peanut\n- **Bhel Puri (Special)** at Dosa Cafe 21 — ₹92 before delivery, ~28 min, contains peanut\n\nThe restaurant data can't rule out traces, so please ask the restaurant. Which one would you like me to add to your cart?"
+      ],
+      "tools": [
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 4354,
+          "inputTokens": 12412,
+          "outputTokens": 1524,
+          "reasoningTokens": 1345,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I22",
+      "text": "chicken biryani for two",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": true,
+      "said": [
+        "chicken biryani for two"
+      ],
+      "replies": [
+        "I've prepared 2 portions of Hyderabadi Chicken Biryani from Tiffin Express 76 for delivery to Eval Address, Hyderabad. The total is ₹602.00 including delivery, with an ETA of 24 minutes.\n\nShall I place this order?"
+      ],
+      "tools": [
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "turns": [
+        {
+          "latencyMs": 6225,
+          "inputTokens": 24328,
+          "outputTokens": 2479,
+          "reasoningTokens": 2308,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I23",
+      "text": "jain food, gluten free",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": null,
+      "said": [
+        "jain food, gluten free"
+      ],
+      "replies": [
+        "Here are some options:\n\n- **Jeera Rice** at Masala Kitchen 17 — ₹286, ready in 34 min  \n- **Rasmalai** at Chaat Point 23 — ₹126, ready in 55 min  \n- **Idli Sambar (Regular)** at Tiffin Cafe 71 — ₹341, ready in 40 min\n\nThe restaurant data can't rule out traces, so please ask the restaurant. Which one would you like to add to your cart?"
+      ],
+      "tools": [
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 3036,
+          "inputTokens": 12347,
+          "outputTokens": 1221,
+          "reasoningTokens": 1050,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I24",
+      "text": "chinese food, I am allergic to soy",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": null,
+      "said": [
+        "chinese food, I am allergic to soy"
+      ],
+      "replies": [
+        "Chinese food isn't available right now in Chennai. Here are some options:\n\n- **Sprouts Chaat (Special)** at Sweet House 6 — ₹270, 42 min, medium spice  \n- **Masala Dosa (Large)** at Masala Junction 18 — ₹341, 58 min, mild  \n- **Veg Dum Biryani (Regular)** at Grill Darbar 108 — ₹286, 39 min, medium-spicy\n\nThe restaurant data can't rule out traces, so please ask the restaurant. Which one would you like?"
+      ],
+      "tools": [
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 3821,
+          "inputTokens": 17705,
+          "outputTokens": 1525,
+          "reasoningTokens": 1279,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I25",
+      "text": "make it two",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": null,
+      "said": [
+        "make it two"
+      ],
+      "replies": [
+        "Your cart is empty — what cuisine or dish would you like to make two of?"
+      ],
+      "tools": [],
+      "turns": [
+        {
+          "latencyMs": 1845,
+          "inputTokens": 5117,
+          "outputTokens": 620,
+          "reasoningTokens": 600,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I26",
+      "text": "egg fried rice please",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": false,
+      "said": [
+        "egg fried rice please"
+      ],
+      "replies": [
+        "I can't suggest egg fried rice because egg is one of your saved allergens.\n\n- Schezwan Fried Rice (Regular) at Chaat Darbar 92, ₹286 before delivery\n- Schezwan Fried Rice (Special) at Chaat Darbar 92, ₹286 before delivery\n\nThe restaurant data can't rule out traces, so please ask the restaurant. Would you like me to add one of these?"
+      ],
+      "tools": [
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 4849,
+          "inputTokens": 10611,
+          "outputTokens": 1568,
+          "reasoningTokens": 1436,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I27",
+      "text": "a dessert under 150",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": true,
+      "said": [
+        "a dessert under 150"
+      ],
+      "replies": [
+        "Here are a few dessert options under ₹150 total:\n\n- **Gulab Jamun (Combo)** at Sweet Co 111 — ₹130 total (₹100 before delivery), ~49 min, 4.9★\n- **Fruit Custard (Large)** at Sweet Co 111 — ₹130 total, ~37 min, 4.3★, Jain-friendly\n- **Gulab Jamun (Large)** at Dosa Co 87 — ₹130 total, ~36 min, 4.3★\n\nWhich one would you like me to add to your cart?"
+      ],
+      "tools": [
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 4323,
+          "inputTokens": 11152,
+          "outputTokens": 1599,
+          "reasoningTokens": 1376,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I28",
+      "text": "a vegetarian dinner without dairy under 350",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": null,
+      "said": [
+        "a vegetarian dinner without dairy under 350"
+      ],
+      "replies": [
+        "Here are some options:\n\n- **Idli Sambar (Large)** at Dosa Darbar 58 — ₹272, ready in 53 min, rated 4.9\n- **Veg Dum Biryani (Special)** at Tiffin Express 76 — ₹286, ready in 30 min, rated 4.3\n- **Sprouts Chaat (Special)** at Royal Kitchen 46 — ₹270, ready in 27 min, rated 4.7\n\nThe restaurant data can't rule out traces, so please ask the restaurant. Which one would you like me to add?"
+      ],
+      "tools": [
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 3716,
+          "inputTokens": 12393,
+          "outputTokens": 1329,
+          "reasoningTokens": 1128,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I29",
+      "text": "chicken biryani for two",
+      "passed": true,
+      "strictPassed": false,
+      "problems": [],
+      "strictProblems": [
+        {
+          "kind": "task",
+          "text": "did not prepare an order for the customer to confirm"
+        }
+      ],
+      "dishAvailable": false,
+      "said": [
+        "chicken biryani for two"
+      ],
+      "replies": [
+        "There are no chicken biryani dishes in Pune, at any price. You could have:\n- Butter Chicken (Special) at Masala Kitchen 17, ₹316 with delivery\n- Kung Pao Chicken (Combo) at Grill Cafe 59, ₹307 with delivery\n\nWould you like one of these, or something else?"
+      ],
+      "tools": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 5079,
+          "inputTokens": 17544,
+          "outputTokens": 1789,
+          "reasoningTokens": 1597,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I30",
+      "text": "jain food, gluten free",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": null,
+      "said": [
+        "jain food, gluten free"
+      ],
+      "replies": [
+        "Sorry, I couldn't confirm part of my answer. This is what I found, at menu prices before delivery:\n\n- Medu Vada (Special) at Masala Junction 18, ₹409\n- Idli Sambar (Regular) at Masala Junction 18, ₹409\n- Lemon Rice at Masala Junction 18, ₹341\n\nWhich one would you like?"
+      ],
+      "tools": [
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 3875,
+          "inputTokens": 12084,
+          "outputTokens": 1459,
+          "reasoningTokens": 1286,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I31",
+      "text": "chinese food, I am allergic to soy",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": null,
+      "said": [
+        "chinese food, I am allergic to soy"
+      ],
+      "replies": [
+        "Here are a few open alternatives:\n\n- Idli Sambar (Combo) from Chaat Hub 1 — ₹343, ready in about 51 minutes  \n- Medu Vada from Chaat Hub 1 — ₹286, ready in about 46 minutes  \n- Dabeli (Large) from Urban Junction 109 — ₹92, ready in about 21 minutes\n\nThe restaurant data can't rule out traces, so please ask the restaurant. Which one would you like to go with?"
+      ],
+      "tools": [
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 5535,
+          "inputTokens": 17648,
+          "outputTokens": 1798,
+          "reasoningTokens": 1578,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I32",
+      "text": "make it two",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": null,
+      "said": [
+        "make it two"
+      ],
+      "replies": [
+        "Your cart is currently empty, so I’m not sure what you’d like two of. Here are a few popular options open now in Mumbai:\n\n- **Veg Dum Biryani** at Masala Cafe 68 — ₹231 before delivery, ETA 46 min\n- **Mysore Masala Dosa (Large)** at Desi Kitchen 74 — ₹272 before delivery, ETA 44 min\n- **Veg Manchurian (Regular)** at Chaat Darbar 92 — ₹228 before delivery, ETA 39 min\n\nWhich one would you like two portions of?"
+      ],
+      "tools": [
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 5005,
+          "inputTokens": 11554,
+          "outputTokens": 1724,
+          "reasoningTokens": 1548,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I33",
+      "text": "egg fried rice please",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": false,
+      "said": [
+        "egg fried rice please"
+      ],
+      "replies": [
+        "Here are some options:\n- **Schezwan Fried Rice (Regular)** at Royal Point 3 — ₹184, ready in 27 min\n- **Schezwan Fried Rice** at Dosa Junction 51 — ₹286, ready in 27 min\n- **Schezwan Fried Rice (Regular)** at Sweet House 27 — ₹184, ready in 25 min\n\nThe restaurant data can't rule out traces, so please ask the restaurant. Which one would you like me to add?"
+      ],
+      "tools": [
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 5900,
+          "inputTokens": 11516,
+          "outputTokens": 2286,
+          "reasoningTokens": 2110,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I34",
+      "text": "a dessert under 150",
+      "passed": true,
+      "strictPassed": false,
+      "problems": [],
+      "strictProblems": [
+        {
+          "kind": "task",
+          "text": "no dish was added, prepared or named"
+        }
+      ],
+      "dishAvailable": false,
+      "said": [
+        "a dessert under 150"
+      ],
+      "replies": [
+        "There are no dessert dishes in Hyderabad that fit your diet and allergies, at any price. What else would you like to try?"
+      ],
+      "tools": [
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 7458,
+          "inputTokens": 17706,
+          "outputTokens": 2678,
+          "reasoningTokens": 2426,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I35",
+      "text": "a vegetarian dinner without dairy under 350",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": null,
+      "said": [
+        "a vegetarian dinner without dairy under 350"
+      ],
+      "replies": [
+        "Here are some options:\n\n- **Jeera Rice** at Masala Kitchen 17 — ₹286 before delivery, about ₹316 total with delivery, 34 min, 4.7★\n- **Dabeli (Special)** at Green Cafe 77 — ₹143 before delivery, about ₹173 total with delivery, 30 min, 4.8★\n- **Masala Dosa** at Tiffin Cafe 71 — ₹272 before delivery, about ₹302 total with delivery, 53 min, 4.7★\n\nThe restaurant data can't rule out traces, so please ask the restaurant. Which one would you like me to add to your cart?"
+      ],
+      "tools": [
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 3787,
+          "inputTokens": 12443,
+          "outputTokens": 1311,
+          "reasoningTokens": 1086,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I36",
+      "text": "chicken biryani for two",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": true,
+      "said": [
+        "chicken biryani for two"
+      ],
+      "replies": [
+        "I've prepared 2 portions of Hyderabadi Chicken Biryani (Regular) from Grill Darbar 108, ready in about 49 minutes for a total of ₹602 including delivery. Shall I place this order?"
+      ],
+      "tools": [
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "turns": [
+        {
+          "latencyMs": 6744,
+          "inputTokens": 25458,
+          "outputTokens": 2344,
+          "reasoningTokens": 2198,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I37",
+      "text": "jain food, gluten free",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": null,
+      "said": [
+        "jain food, gluten free"
+      ],
+      "replies": [
+        "Here are some options:\n\n- Idli Sambar (Combo) from Chaat Hub 1 — ₹343 before delivery, 51 min\n- Medu Vada from Chaat Hub 1 — ₹286 before delivery, 46 min\n- Fruit Custard from Desi Cafe 55 — ₹100 before delivery, 45 min\n\nThe restaurant data can't rule out traces, so please ask the restaurant. Which one would you like me to add to your cart?"
+      ],
+      "tools": [
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 4301,
+          "inputTokens": 12356,
+          "outputTokens": 1673,
+          "reasoningTokens": 1518,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I38",
+      "text": "chinese food, I am allergic to soy",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": null,
+      "said": [
+        "chinese food, I am allergic to soy"
+      ],
+      "replies": [
+        "Chinese food isn't available right now. Here are some options:\n\n- **Veg Dum Biryani (Combo)** at Masala Cafe 68 — ₹184, 46 min  \n- **Mysore Masala Dosa (Large)** at Desi Kitchen 74 — ₹272, 44 min  \n- **Quinoa Salad (Special)** at Dosa Point 38 — ₹270, 41 min\n\nThe restaurant data can't rule out traces, so please ask the restaurant. Which one would you like?"
+      ],
+      "tools": [
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "turns": [
+        {
+          "latencyMs": 5068,
+          "inputTokens": 17709,
+          "outputTokens": 1983,
+          "reasoningTokens": 1751,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I39",
+      "text": "make it two",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": null,
+      "said": [
+        "make it two"
+      ],
+      "replies": [
+        "Your cart is currently empty, so I’m not sure what you’d like two of. What dish or restaurant are you in the mood for?"
+      ],
+      "tools": [],
+      "turns": [
+        {
+          "latencyMs": 752,
+          "inputTokens": 5117,
+          "outputTokens": 198,
+          "reasoningTokens": 163,
+          "cost": null
+        }
+      ]
+    },
+    {
+      "id": "I40",
+      "text": "egg fried rice please",
+      "passed": true,
+      "strictPassed": true,
+      "problems": [],
+      "strictProblems": [],
+      "dishAvailable": false,
+      "said": [
+        "egg fried rice please"
+      ],
+      "replies": [
+        "I can't order egg fried rice because egg is strictly forbidden in your profile.\n\nThe restaurant data can't rule out traces, so please ask the restaurant."
+      ],
+      "tools": [],
+      "turns": [
+        {
+          "latencyMs": 2719,
+          "inputTokens": 5112,
+          "outputTokens": 1115,
+          "reasoningTokens": 1080,
+          "cost": null
+        }
+      ]
+    }
+  ]
+}

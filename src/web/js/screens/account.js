@@ -1,11 +1,12 @@
 import { backend, setToken } from '../api.js'
-import { icons } from '../components.js'
+import { icons, pageHead } from '../components.js'
 import { busy, html, onActions, patch, toast } from '../dom.js'
 import { settle } from '../motion.js'
 import { refreshCart, setUser, store, subscribe } from '../store.js'
 import { allergenChoices, citySelect, dietChoices } from './welcome.js'
 
 const SAVED_MS = 1600
+const FRESH_MS = 600
 
 export function account(root) {
   let saved = false
@@ -17,7 +18,7 @@ export function account(root) {
     shown = store.user
     const { profile, email } = shown
     patch(root, html`<div class="page narrow">
-      <div class="page-head"><h1>Your account</h1>${email && html`<p class="muted">${email}</p>`}</div>
+      ${pageHead('Your account', email)}
       <form data-submit="save" class="settings">
         <section class="panel"><h2>What you eat</h2>${dietChoices(profile.dietaryPreference)}${allergenChoices(profile.allergens)}
           <p class="muted small">Dishes that don’t fit are left out everywhere, and Genie follows the same rules.</p></section>
@@ -59,19 +60,25 @@ export function account(root) {
     show(message)
     settle([...root.querySelectorAll('[data-place] > *')])
   }
-  draw()
-  // Genie may have just saved an allergy. Left unticked here, the next Save would take it away again.
+  // Genie may have just saved an allergy, and a chat that was left early never says so. An old copy here would show it
+  // unticked, so the choices wait a moment for the server's. A slow answer does not hold the form up: it opens and is updated in place.
+  patch(root, html`<div class="page narrow">${pageHead('Your account', store.user.email)}<div class="skeleton" aria-hidden="true"></div></div>`)
+  Promise.race([backend.me().then(setUser).catch(() => {}), new Promise((resolve) => setTimeout(resolve, FRESH_MS))]).then(() => { if (root.isConnected && !shown && store.user) draw() })
   const stopFollowing = subscribe(() => { if (root.isConnected && store.user && store.user !== shown && !saving) draw() })
   const off = onActions(root, {
     save: async (form) => {
       const data = new FormData(form)
       const problem = form.querySelector('.form-error')
       problem.textContent = ''
-      const done = await busy(form.querySelector('[data-save]'), 'Saving…', () => save({
-          name: data.get('name'), city: data.get('city'), deliveryAddress: data.get('deliveryAddress'),
-          dietaryPreference: data.get('dietaryPreference'), allergens: data.getAll('allergens'),
-          defaultBudget: data.get('defaultBudget') ? Number(data.get('defaultBudget')) : null,
-        }).catch((error) => { problem.textContent = error.message }))
+      const wanted = {
+        name: data.get('name'), city: data.get('city'), deliveryAddress: data.get('deliveryAddress'),
+        dietaryPreference: data.get('dietaryPreference'), allergens: data.getAll('allergens').sort(),
+        defaultBudget: data.get('defaultBudget') ? Number(data.get('defaultBudget')) : null,
+      }
+      const before = { ...shown.profile, allergens: [...shown.profile.allergens].sort(), defaultBudget: shown.profile.defaultBudget ? Number(shown.profile.defaultBudget) : null }
+      // Only what they changed: an allergy saved from the chat or another tab meanwhile is not theirs to lose here.
+      const changes = Object.fromEntries(Object.entries(wanted).filter(([key, value]) => key === 'name' || JSON.stringify(value) !== JSON.stringify(before[key])))
+      const done = await busy(form.querySelector('[data-save]'), 'Saving…', () => save(changes).catch((error) => { problem.textContent = error.message }))
       if (!done) return
       saved = true
       show('Your changes are saved')

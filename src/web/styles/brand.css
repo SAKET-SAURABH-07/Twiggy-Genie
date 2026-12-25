@@ -1,0 +1,261 @@
+/* Hallmark · the brand layer · theme: Spore · the lamp, the twig that grows out of it, and the green that means "growing, done, gone through" */
+
+/* The lamp, large, and the vine. Both are whole when nothing moves; scroll.js grows them as you reach them. */
+.scene { display: block; width: 100%; max-width: 270px; height: auto; overflow: visible; color: var(--color-ink); }
+.vine { display: block; width: min(100%, 640px); height: auto; margin: 0 auto var(--space-2xl); overflow: visible; }
+.vine-line { fill: none; stroke: var(--color-leaf); stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 1 1; }
+.sprout { color: var(--color-leaf); }
+.scene .leaf { transform-origin: 43px 18px; }
+.empty .scene, .page-head .scene, .intro .scene, .before-yes .scene { --grow: .5s; }
+:is(.empty, .page-head, .intro, .before-yes) .vine-line { animation: grow .5s var(--ease-in-out) backwards; }
+:is(.empty, .page-head, .intro, .before-yes) .sprout { animation: sprout .28s var(--ease-out) backwards; }
+.s1 { animation-delay: .08s !important; } .s2 { animation-delay: .14s !important; } .s3 { animation-delay: .2s !important; } .s4 { animation-delay: .25s !important; } .s5 { animation-delay: .29s !important; } .s6 { animation-delay: .33s !important; }
+@keyframes grow { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes sprout { from { opacity: 0; transform: rotate(-40deg) scale(.4); } }
+.leaf-dot { fill: currentColor; stroke: none; color: var(--color-leaf); }
+
+/* Leaves thrown up when an order goes through, and only then. */
+.splash { position: fixed; z-index: var(--z-splash); width: 0; height: 0; pointer-events: none; }
+.splash i { position: absolute; display: block; }
+.splash .bit { left: -11px; top: -11px; width: 22px; height: 22px; }
+.splash svg { width: 100%; height: 100%; overflow: visible; }
+.splash .ring { left: -170px; top: -170px; width: 340px; height: 340px; border: 5px solid var(--color-leaf); border-radius: 50%; }
+.leafy { color: var(--color-leaf); } .rosy { color: var(--color-accent); } .creamy { color: var(--color-ink); }
+.btn.ordered, .btn.ordered:disabled { background: var(--color-leaf); color: var(--color-accent-ink); animation: pop .3s var(--ease-out); }
+.btn.ordered .icon { stroke-width: 3; stroke-dasharray: 24; animation: draw .35s .08s var(--ease-out) backwards; }
+
+/* Green says done: ticks, steps taken, an order that has got there. */
+.did .icon, .activity .icon, .saved .icon, .in-cart .icon, .order-placed .icon, .track-card li .icon, .steps .done .icon { color: var(--color-leaf); }
+.in-cart, .order-placed, .status.delivered { color: var(--color-leaf); }
+.saved .icon { color: inherit; }
+.did li:not(:last-child)::after, .did li::after { background: var(--color-grove-2); }
+.bars i { height: 6px; border-radius: var(--radius-pill); }
+.bars i::before { border-radius: inherit; background: var(--color-leaf); }
+.bars .at::before { background: var(--color-leaf-2); }
+.timeline li::after { background: var(--color-leaf); }
+.timeline .done .spot { color: var(--color-leaf); }
+.progress i { border-radius: var(--radius-pill); }
+.progress .on { background: var(--color-leaf); }
+.chip[aria-pressed=true] { background: var(--color-leaf); color: var(--color-accent-ink); box-shadow: none; }
+
+/* A quote stands on its own, set large, with its book. */
+.quote { max-width: 760px; }
+.quote blockquote { font: 400 var(--text-section)/1.14 var(--font-display); letter-spacing: var(--tracking-display); text-wrap: balance; }
+.quote figcaption { margin-top: var(--space-md); color: var(--color-ink-2); }
+.quote cite { font-style: normal; color: var(--color-muted); }
+
+/* The foot of every page: a quote, the ways on, and the name as wide as the page. */
+#foot { display: block; max-width: none; margin: 0; padding: 0; overflow: clip; border-top: 1px solid var(--color-rule); background: var(--color-paper); color: var(--color-ink); font-size: var(--text-md); }
+#foot[hidden] { display: none; }
+.foot-in { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); align-items: end; gap: var(--space-2xl); max-width: var(--container); margin: 0 auto; padding: var(--space-3xl) var(--gutter) var(--space-2xl); }
+.foot-side { display: grid; gap: var(--space-sm); }
+.foot-line { color: var(--color-leaf); font: 400 var(--text-title)/1.2 var(--font-display); }
+.foot-side nav { display: flex; flex-wrap: wrap; gap: 0 var(--space-lg); }
+.foot-side nav a { display: inline-flex; align-items: center; min-height: 44px; }
+.foot-side .small { color: var(--color-muted); }
+.foot-mark { max-width: var(--container); margin: 0 auto; padding: 0 var(--gutter); }
+.foot-mark .wordmark { width: 100%; height: auto; margin-bottom: -2.2%; }
+main { min-height: calc(100dvh - var(--header)); padding-bottom: 0; }
+.screen-genie { padding-bottom: var(--tabbar); }
+#foot { padding-bottom: var(--tabbar); }
+.screen-explore .page:has([data-results]) { padding-bottom: var(--space-2xl); }
+
+/* Explore: the plate turns as you scroll, the cravings are plates of their own, and the lamp waits at the end. */
+.hero .thali { will-change: rotate; }
+.craving .ph, .craving-wait .skeleton { border-radius: 50%; box-shadow: 0 0 0 var(--space-2xs) var(--color-paper), 0 0 0 calc(var(--space-2xs) + var(--edge)) var(--color-rule); }
+.craving, .craving-wait { border-left-color: transparent; text-align: center; }
+.card .veil { overflow: clip; border-radius: var(--radius-card); }
+.card .ph { transition: scale .35s var(--ease-out); }
+.wish { overflow: clip; background: var(--color-grove); }
+.wish-in { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2xl); max-width: var(--container); margin: 0 auto; padding: var(--space-3xl) var(--gutter); }
+.wish h2 { font-size: var(--text-display); }
+.wish .lead { margin-top: var(--space-md); color: var(--color-ink); }
+.wish .scene { width: clamp(260px, 33vw, 460px); max-width: none; }
+.wishes { display: grid; justify-items: start; margin: var(--space-lg) 0; }
+.wishes a { display: inline-flex; align-items: center; min-height: 44px; font: 400 var(--text-lead)/1.2 var(--font-display); text-decoration-color: var(--color-leaf); text-decoration-thickness: 2px; }
+
+/* A menu ends with a way out for anyone who cannot decide. */
+.ask-here { display: flex; align-items: center; gap: var(--space-md); margin-top: var(--space-xl); padding: var(--space-md) var(--space-lg); border-radius: var(--radius-card); background: var(--color-grove); text-decoration: none; }
+.ask-here .lamp-mark { width: 44px; height: 44px; }
+.ask-here > span:nth-child(2) { flex: 1; min-width: 0; }
+
+/* The bill is torn off the roll. */
+.bill { position: relative; border-radius: var(--radius-card) var(--radius-card) 0 0; margin-bottom: var(--space-sm); }
+.bill::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 9px; background: radial-gradient(circle at 9px 0, var(--color-paper-2) 8.5px, transparent 9px) 0 0 / 18px 9px repeat-x; }
+
+/* Before you say yes: what the yes means. */
+.before-yes { display: grid; gap: var(--space-lg); margin-top: var(--space-xl); }
+.before-yes .scene { max-width: 210px; }
+.promise { display: grid; gap: var(--space-sm); }
+.promise li { display: flex; align-items: flex-start; gap: var(--space-sm); color: var(--color-ink-2); font-size: var(--text-lg); }
+.promise .icon { width: 18px; height: 18px; margin-top: var(--space-2xs); }
+@media (min-width: 901px) { .screen-review .page > .before-yes { grid-column: 1; } }
+
+/* Pages about you or the app open with the lamp. */
+.page-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-xl); padding-bottom: var(--space-lg); }
+.page-head h1 { font-size: var(--text-display); }
+.page-head h1 + .muted { margin-top: var(--space-sm); max-width: 60ch; }
+.page-head .scene { width: clamp(120px, 17vw, 220px); }
+.settings .panel h2 { font-size: var(--text-section); }
+.empty .scene { width: min(270px, 62vw); margin: 0 0 var(--space-md); }
+@media (min-width: 901px) {
+  .page > .empty { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 1fr auto 1fr; column-gap: var(--space-3xl); min-height: 480px; }
+  .page > .empty > .actions, .page > .empty > .btn { align-self: start; justify-self: start; }
+  .page > .empty > * { grid-column: 1; }
+  .page > .empty > .scene { grid-column: 2; grid-row: 1 / 4; align-self: center; width: clamp(300px, 34vw, 470px); max-width: none; margin: 0; }
+  .page > .empty > .scene + * { align-self: end; }
+}
+.door .lamp-mark { width: 96px; height: 96px; }
+.door .leaf { animation: nod .6s .1s var(--ease-out) backwards; }
+@keyframes nod { from { opacity: 0; rotate: -38deg; } }
+
+/* A new chat: four cards on the table, dealt one after another. */
+.intro { grid-template-rows: auto auto auto auto; }
+.intro .scene { grid-column: 2; grid-row: 1 / 4; width: 100%; }
+.tagline { align-self: end; color: var(--color-leaf); font: 400 var(--text-title)/1.2 var(--font-display); }
+.starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-sm); border: 0; perspective: 900px; }
+.starters li { display: grid; animation: deal .34s var(--ease-out) backwards; }
+.starters li:nth-child(2) { animation-delay: .05s; } .starters li:nth-child(3) { animation-delay: .1s; } .starters li:nth-child(4) { animation-delay: .15s; }
+.starters .chip { align-items: flex-end; min-height: 104px; padding: var(--space-md); border: 0; border-radius: var(--radius-card); background: var(--color-paper-2) url(/photos/grain.webp); text-align: left; }
+.starters .icon { color: var(--color-leaf); }
+@keyframes deal { from { opacity: 0; transform: translateY(26px) rotateX(-32deg); } }
+
+/* What Genie writes comes in a line at a time. */
+@keyframes lift { from { translate: 0 10px; } }
+.reply > p, .reply > ul:not([class]) > li { animation: lift .28s var(--ease-out) backwards; }
+.reply > ul:not([class]) > li:nth-child(2) { animation-delay: .05s; } .reply > ul:not([class]) > li:nth-child(3) { animation-delay: .1s; } .reply > ul:not([class]) > li:nth-child(n + 4) { animation-delay: .15s; }
+.reply > ul:not([class]) li { border-left-color: var(--color-grove-2); }
+
+/* The dishes Genie offers are cards: dealt one by one, and each turns over. */
+.suggestions { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: var(--space-md); border: 0; }
+.suggestions > li { animation: none; }
+.flash { display: block; padding: 0; border: 0; perspective: 1100px; }
+.flash-in { position: relative; display: grid; height: 100%; min-height: 272px; transform-style: preserve-3d; transition: transform .5s var(--ease-out); animation: turn-up .55s var(--ease-out) backwards; }
+.suggestions > li:nth-child(2) .flash-in { animation-delay: .09s; } .suggestions > li:nth-child(3) .flash-in { animation-delay: .18s; } .suggestions > li:nth-child(n + 4) .flash-in { animation-delay: .26s; }
+.over .flash-in { transform: rotateY(180deg); }
+/* Turned edge-on rather than faded: a price is never half there. */
+@keyframes turn-up { from { transform: translateY(30px) rotateY(-90deg); } }
+.face { grid-area: 1 / 1; display: flex; flex-direction: column; min-width: 0; overflow: clip; border-radius: var(--radius-card); background: var(--color-paper-2); backface-visibility: hidden; }
+.behind { gap: var(--space-sm); padding: var(--space-md); background: var(--color-grove); transform: rotateY(180deg); }
+.behind > b { padding-right: var(--space-2xl); }
+.flash-photo { position: relative; }
+.flash .ph { width: 100%; height: 132px; border-radius: 0; }
+.flash-text { flex: 1; padding: var(--space-sm) var(--space-md) 0; }
+.flash b { font-size: var(--text-lg); }
+/* Add and − 1 + are one pill in one place: the same size before, during and after, so nothing around it moves. */
+.flash-foot { display: grid; gap: var(--space-xs); padding: var(--space-xs) var(--space-md) var(--space-md); }
+.flash .price-text { font-size: var(--text-lead); }
+.flash-foot > :is(.btn, .stepper) { width: 100%; height: 44px; min-height: 44px; }
+.flip { position: absolute; z-index: var(--z-base); top: var(--space-xs); right: var(--space-xs); display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--color-paper); color: var(--color-ink); }
+.flip .icon { width: 19px; height: 19px; }
+.behind dl { display: grid; gap: var(--space-xs); margin: 0; font-size: var(--text-sm); line-height: 1.35; }
+.behind dt { color: var(--color-ink-2); }
+.behind dd { margin: 0; font-weight: 600; }
+
+@media (hover: hover) and (pointer: fine) {
+  a.card:hover .ph { scale: 1.05; }
+  .craving .ph { transition: rotate .5s var(--ease-out), scale var(--dur-micro) var(--ease-out); }
+  .craving:hover .ph { rotate: 24deg; }
+  .chip[aria-pressed=true]:hover { background: var(--color-leaf-2); }
+  .starters .chip { transition: translate var(--dur-short) var(--ease-out), background-color var(--dur-micro); }
+  .starters .chip:hover { translate: 0 -4px; background-color: var(--color-paper-3); }
+  .ask-here:hover, .flip:hover { background: var(--color-grove-2); }
+  .foot-mark:hover .leaf { rotate: 9deg; }
+}
+@media (max-width: 1080px) { .foot-in { gap: var(--space-xl); } }
+@media (max-width: 760px) {
+  .foot-in { grid-template-columns: minmax(0, 1fr); padding-block: var(--space-2xl) var(--space-xl); }
+  .vine { margin-bottom: var(--space-xl); }
+  .wish-in { grid-template-columns: minmax(0, 1fr); gap: var(--space-lg); padding-block: var(--space-2xl); }
+  .wish .scene { width: 230px; margin: 0 auto; }
+  .page-head { gap: var(--space-md); }
+  .ask-here { gap: var(--space-sm); padding: var(--space-md); }
+  :is(.screen-cart, .screen-review, .screen-restaurant):has(.pay, .cart-bar) ~ #foot { padding-bottom: calc(var(--tabbar) + 92px); }
+  .page:has(.pay), .screen-restaurant .page { padding-bottom: var(--space-2xl); }
+  .door { display: none; }
+  .intro { grid-template-columns: minmax(0, 1fr) 96px; }
+  .intro .scene { grid-row: 1; }
+  .intro h2 { grid-column: 1 / -1; }
+  .tagline { font-size: var(--text-lg); }
+  .intro p:not(.tagline) { grid-column: 1 / -1; }
+  .starters { gap: var(--space-xs); }
+  .starters .chip { min-height: 80px; padding: var(--space-sm); line-height: 1.2; }
+  .suggestions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-sm); }
+  .flash { display: block; }
+  .flash-in { min-height: 254px; }
+  .flash .ph { height: 104px; }
+  .flash-text { padding: var(--space-xs) var(--space-sm) 0; }
+  .flash-foot { padding: var(--space-xs) var(--space-sm) var(--space-sm); }
+  .behind { padding: var(--space-sm); }
+}
+@media (max-width: 350px) { .suggestions { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .flash-in { transition: none; } }
+
+/* Small movements. One ring and one glow for everything that can be pressed: the glow opens under the pointer, the ring leaves after a press. */
+:where(.chip, .icon-btn, .stepper, .stepper button, .composer) { position: relative; }
+:is(.btn, .chip, .icon-btn, .flip, .stepper button, .stepper, .count)::after { content: ''; position: absolute; inset: 0; border-radius: inherit; opacity: 0; pointer-events: none; }
+:is(.btn, .chip, .icon-btn, .flip, .stepper button)::after { --glow: var(--color-ink-2); border: 1.5px solid var(--glow); box-shadow: 0 0 20px -3px var(--glow); scale: .95; transition: opacity .28s var(--ease-out), scale .28s var(--ease-out); }
+.btn:not(.secondary, .accent)::after, .composer .send::after { --glow: var(--color-accent-2); }
+.btn.danger::after { --glow: var(--color-error); }
+:is(.chip[aria-pressed=true], .stepper button, .flip, .btn.ordered, .starters .chip)::after { --glow: var(--color-leaf); }
+:is(.stepper, .count)::after { border: 2px solid var(--color-leaf); }
+.count { position: relative; }
+.tabbar .count { position: absolute; }
+/* Ready to send: the button lights up as soon as there is something to say. */
+.composer:has(textarea:not(:placeholder-shown)) .send:enabled::after { opacity: .9; scale: 1; }
+.composer .send .icon { transition: translate var(--dur-short) var(--ease-out); }
+.composer:has(textarea:not(:placeholder-shown)) .send:enabled .icon { translate: 0 -2px; }
+.composer::after { content: ''; position: absolute; inset: 0; box-shadow: 0 0 34px -10px var(--color-accent); opacity: 0; pointer-events: none; transition: opacity .3s var(--ease-out); }
+.composer:has(textarea:focus)::after { opacity: .75; }
+/* Listening: rings leave the microphone. */
+.composer .icon-btn[aria-pressed=true][data-action=mic]::after { animation: wave 1.3s var(--ease-out) infinite; }
+@keyframes wave { from { opacity: .9; scale: 1; } to { opacity: 0; scale: 1.7; } }
+
+/* Add: the word gives way to a small ring in the same pill. A quick answer never shows the ring. */
+.adder .word { display: inline-block; transition: opacity .14s linear, translate .2s var(--ease-out); }
+.adder[data-adding]:disabled { background: var(--color-accent-3); color: var(--color-accent-ink); }
+.adder.secondary[data-adding]:disabled, .adder.secondary[data-added] { background: transparent; box-shadow: inset 0 0 0 var(--edge) var(--color-ink-2); color: var(--color-ink); }
+.adder::before { content: ''; position: absolute; left: calc(50% - 9px); top: calc(50% - 9px); width: 18px; height: 18px; border: 2.5px solid currentColor; border-right-color: transparent; border-radius: 50%; opacity: 0; transition: opacity .14s linear; }
+.adder[data-adding] .word { opacity: 0; translate: 0 -8px; transition-delay: .1s; }
+.adder[data-adding]::before { opacity: 1; transition-delay: .1s; animation: spin .7s linear infinite; }
+/* Where the button stays an Add button, a tick is drawn in it for a moment. */
+.adder .tick { position: absolute; left: calc(50% - 11px); top: calc(50% - 11px); color: var(--color-leaf); stroke-width: 2.8; stroke-dasharray: 24; stroke-dashoffset: 24; opacity: 0; }
+.adder[data-added] .word { opacity: 0; translate: 0 -8px; }
+.adder[data-added] .tick { opacity: 1; stroke-dashoffset: 0; transition: stroke-dashoffset .32s var(--ease-out); }
+.stepper { justify-content: space-between; }
+.menu-row > :is(.adder, .stepper) { width: 116px; height: 46px; min-height: 46px; padding: 0; }
+.stepper::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--color-accent); opacity: 0; pointer-events: none; }
+.stepper > * { position: relative; }
+.stepper button { transition: background-color var(--dur-micro), color var(--dur-micro), scale var(--dur-short) var(--ease-out); }
+/* The buttons rest for an instant while the server answers. Only a long wait is worth showing. */
+.stepper button:disabled { transition-delay: 0s, .3s, 0s; }
+
+/* The lamp: a ring runs round it while Genie works, and light leaves the flame once when a page opens. */
+.orbit { fill: none; stroke: var(--color-leaf); stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 26 74; transform-origin: 24px 24px; opacity: 0; transition: opacity .35s var(--ease-out); }
+.working .orbit { opacity: 1; animation: spin 1.25s linear infinite; }
+.aura { fill: none; stroke: var(--color-accent); stroke-width: 1.6; opacity: 0; transform-box: fill-box; transform-origin: 50% 50%; }
+:is(.empty, .page-head, .intro, .before-yes) .aura { animation: aura .62s var(--ease-out) backwards; }
+:is(.empty, .page-head, .intro, .before-yes) .aura.late { stroke: var(--color-leaf); }
+@keyframes aura { from { opacity: .85; scale: .35; } to { opacity: 0; scale: 1.5; } }
+.timeline .now .spot { position: relative; }
+.timeline .now .spot::after { content: ''; position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px; border: 2px solid var(--color-leaf); border-radius: 50%; opacity: 0; animation: aura .62s .06s var(--ease-out) backwards; }
+.toast.show[data-tone=success]::before { animation: bump .3s var(--ease-out); }
+.toast[data-tone=success]::before { background: var(--color-leaf); }
+.flip .icon, .crumb .icon, .starters .icon, .ask-here > .icon, .cart-bar .icon { transition: rotate .35s var(--ease-out), translate var(--dur-short) var(--ease-out); }
+
+@media (hover: hover) and (pointer: fine) {
+  :is(.btn, .chip, .icon-btn, .flip, .stepper button):enabled:hover::after, a.btn:hover::after { opacity: .7; scale: 1; }
+  .flip:hover .icon { rotate: 120deg; }
+  .crumb:hover .icon { translate: -4px 0; }
+  .starters .chip:hover .icon, .ask-here:hover > .icon, .cart-bar:hover .icon { translate: 4px 0; }
+}
+
+/* The opening, fuller: the flame lights a ring, leaves open along the twig and drift off as it is drawn away. */
+.opening { place-content: center; gap: var(--space-lg); }
+.opening .twig { stroke: var(--color-leaf); }
+.opening .glow { fill: none; stroke: var(--color-accent); stroke-width: 1.4; opacity: 0; transform-box: fill-box; transform-origin: 50% 50%; animation: glow .8s .34s var(--ease-out) backwards; }
+.opening .fall { color: var(--color-leaf); opacity: 0; animation: drift 1.15s var(--ease-out) backwards; }
+.f1 { animation-delay: .62s !important; } .f2 { animation-delay: .7s !important; } .f3 { animation-delay: .8s !important; } .f4 { animation-delay: .88s !important; } .f5 { animation-delay: .96s !important; } .f6 { animation-delay: 1.04s !important; }
+.opening-line { position: relative; justify-self: center; color: var(--color-leaf); font: 400 var(--text-title)/1.2 var(--font-display); animation: rise .5s 1.15s var(--ease-out) backwards; }
+@keyframes glow { from { opacity: .9; transform: scale(.3); } to { opacity: 0; transform: scale(1.9); } }
+@keyframes drift { from { opacity: 0; transform: rotate(-50deg) scale(.3); } 32% { opacity: 1; transform: none; } 60% { opacity: 1; transform: none; } to { opacity: 0; transform: translate(8px, 34px) rotate(75deg) scale(.8); } }

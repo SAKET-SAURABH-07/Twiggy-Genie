@@ -1,3 +1,4 @@
+import { lampScene } from './brand.js'
 import { html } from './dom.js'
 import { dishParts, rupees, uncheckedText } from './format.js'
 
@@ -9,10 +10,13 @@ export const foodMark = (vegType) =>
 const line = (paths) => html`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`
 export const icons = {
   explore: line(html`<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>`),
-  genie: line(html`<path d="M12 3c3.6 3.4 5.6 6 5.6 9.4A5.6 5.6 0 0 1 12 18a5.6 5.6 0 0 1-5.6-5.6c0-1.7.6-3 1.7-4.2.3 1.5 1 2.3 2 2.7C9.7 8 10.3 5.5 12 3zM7 21.2h10"/>`),
+  genie: line(html`<path d="M4.5 14C4.5 11.300 7 10 10.300 10c3 0 4.200 1.800 6.200 1.800 1.600 0 2.500-.8 3.300-2.500h2c.2 4.300-2.300 7.300-6.800 8.300v2.200H8.500v-2.200C6 17 4.5 15.800 4.5 14zM4.600 13C2.300 11.300.8 14 2.300 15.500c.8.8 2 .9 3.100.7M20.700 7.300c-2.200-.8-2.800-3-1.900-5.100 2.100.9 2.900 3 1.900 5.100z"/>`),
   cart: line(html`<path d="M5 8h14l-1.2 12H6.2zM9 8a3 3 0 0 1 6 0"/>`),
   orders: line(html`<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>`),
   check: line(html`<path d="M5 12.5l4.5 4.5L19 7"/>`),
+  leaf: html`<svg class="icon leaf-dot" viewBox="-8 -15 16 16" aria-hidden="true"><use href="#tg-sprout"/></svg>`,
+  flip: line(html`<path d="M4 9a8 8 0 0 1 14.5-2.5M20 4v4h-4M20 15a8 8 0 0 1-14.5 2.5M4 20v-4h4"/>`),
+  minus: line(html`<path d="M6 12h12"/>`),
   speaker: line(html`<path d="M4 10v4h4l5 4V6L8 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>`),
   mic: line(html`<path d="M12 4a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-5 0v-5A2.5 2.5 0 0 1 12 4zM6 11a6 6 0 0 0 12 0M12 17v3"/>`),
   send: line(html`<path d="M12 19V5M6 11l6-6 6 6"/>`),
@@ -34,8 +38,10 @@ export const icons = {
   DELIVERED: line(html`<path d="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9M10 19v-5h4v5"/>`),
   CANCELLED: line(html`<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>`),
 }
-/** Genie's mark: a small lamp flame. It breathes while Genie is working. */
-export const flame = (className = '') => html`<span class="flame ${className}" aria-hidden="true"><svg viewBox="0 0 40 40"><path class="flame-out" d="M20 3c7 6.5 11.5 12.3 11.5 19A11.5 11.5 0 0 1 20 33.5 11.5 11.5 0 0 1 8.5 22c0-3.7 1.3-6.5 3.7-9 .6 3 2 4.7 4 5.5C15.5 13 16.7 8 20 3z"/><path class="flame-in" d="M20.5 17c3 3 4.8 5.2 4.8 8a5.3 5.3 0 0 1-10.6 0c0-1.8.7-3.2 1.9-4.4.4 1.2 1 1.9 1.9 2.2-.1-2.2.5-4 2-5.8z"/><path class="flame-base" d="M12 37h16"/></svg></span>`
+/** Genie's mark: a lamp whose flame is a leaf. The drawing is in index.html. The leaf sways while Genie is working. */
+export const mark = (className = '') => html`<span class="lamp-mark ${className}" aria-hidden="true"><svg viewBox="0 0 48 48"><use href="#tg-lamp"/><use class="leaf" href="#tg-leaf"/><circle class="orbit" cx="24" cy="24" r="27" pathLength="100"/></svg></span>`
+/** The mark with the name beside it. The name is read out as ordinary text. */
+export const logo = () => html`<svg class="wordmark" viewBox="0 -45 325.1 57" aria-hidden="true"><use href="#tg-lamp" y="-44.4"/><use class="leaf" href="#tg-leaf" y="-44.4"/>${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => html`<use href="#tg-${n}" x="59"/>`)}<use href="#tg-dot" x="133.8" y="-24.2"/><use href="#tg-dot" x="297.4" y="-24.2"/></svg><span class="sr">Twiggy Genie</span>`
 
 /**
  * The brass plate with its seven bowls. `served` says how many bowls are on the table; the others show as empty places.
@@ -43,6 +49,9 @@ export const flame = (className = '') => html`<span class="flame ${className}" a
  */
 export const thali = (served = 7, className = '') => html`<div class="thali ${className}" aria-hidden="true"><img class="plate" src="/photos/thali/plate.webp" alt="" decoding="async">${[1, 2, 3, 4, 5, 6, 7].map((n) =>
   html`<span class="bowl b${n} ${n <= served && 'served'}"><img src="/photos/thali/b${n}.webp" alt="" decoding="async"></span>`)}</div>`
+
+/** Short facts beside each other. Space parts them, so nothing has to stand between them. */
+export const facts = (...parts) => html`<span class="meta">${parts.filter(Boolean).map((part) => html`<span>${part}</span>`)}</span>`
 
 export function billLines(items) {
   return items.map((item, i) => {
@@ -89,6 +98,9 @@ export const stepper = (quantity, label, id = '') => html`<span class="stepper" 
   <button type="button" data-action="more" data-id="${id}" aria-label="One more ${label}">+</button>
 </span>`
 
+/** The inside of an Add button: its word, and the tick that takes the word's place for a moment. */
+export const addWord = (word = 'Add') => html`<span class="word">${word}</span><svg class="icon tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`
+
 export const rating = (value) => html`<span class="rating num" role="img" aria-label="Rated ${value} out of 5">${icons.star}<span aria-hidden="true">${value}</span></span>`
 
 const JOURNEY = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']
@@ -98,8 +110,11 @@ export const orderBars = (status) => html`<div class="bars" aria-hidden="true">$
   return html`<i class="${i <= at && 'on'} ${i === at && status !== 'DELIVERED' && 'at'}"></i>`
 })}</div>`
 
-/** An empty place at the table, with a way forward. */
-export const emptyState = (title, text, action) => html`<div class="empty">${thali(0)}<h2>${title}</h2><p>${text}</p><div class="empty-actions">${action}</div></div>`
+/** Nothing here yet: the lamp is lit, with a way forward. */
+export const emptyState = (title, text, action) => html`<div class="empty">${lampScene()}<h2>${title}</h2><p>${text}</p><div class="empty-actions">${action}</div></div>`
+
+/** The top of a page that is about you or about the app. */
+export const pageHead = (title, text) => html`<div class="page-head"><div><h1>${title}</h1>${text && html`<p class="muted">${text}</p>`}</div>${lampScene()}</div>`
 
 /** Where the customer is between the cart and the door. */
 const CHECKOUT = ['Cart', 'Review', 'Track']

@@ -1,6 +1,6 @@
 import { backend, setToken } from '../api.js'
 import { busy, focusHeading, html, onActions, paint, patch } from '../dom.js'
-import { thali } from '../components.js'
+import { mark, thali } from '../components.js'
 import { ALLERGENS, CITIES, DIETS } from '../format.js'
 import { refreshCart, setUser } from '../store.js'
 
@@ -63,7 +63,7 @@ export function welcome(root) {
     <div class="welcome-form"></div></div>`)
   /** Only the form changes; the table beside it stays as it is. `enters` says which way the new step comes from. */
   function draw(enters = '') {
-    patch(root.querySelector('.welcome-form'), html`${mode === 'signup' && progress()}${mode === 'signin' ? signIn(enters) : signUp(enters)}
+    patch(root.querySelector('.welcome-form'), html`${mode === 'signin' && html`<div class="door">${mark('big')}</div>`}${mode === 'signup' && progress()}${mode === 'signin' ? signIn(enters) : signUp(enters)}
       <p class="small"><a href="#/developer">Developer access</a></p>`)
   }
   const fail = (form, message) => { form.querySelector('.form-error').textContent = message }

@@ -1,14 +1,316 @@
-# Twiggy Genie
+<p align="center">
+  <img src="docs/images/banner.svg" width="100%" alt="Twiggy Genie: a genie's lamp with a leaf for a flame, and a green twig growing along the name">
+</p>
 
-Order food by browsing or by asking. Genie finds dishes that fit your diet, allergens and budget, fills the
-cart and prepares the order. Nothing is ordered until you say yes.
+<h3 align="center">Make a wish. Make it dinner.</h3>
 
-India AI Open, Round 2 (AI Engineer Build). How it works inside: [ARCHITECTURE.md](ARCHITECTURE.md).
-What changed in the final pass: [CHANGELOG.md](CHANGELOG.md).
+<p align="center">
+  An AI food-ordering assistant that really orders, with its safety rules in code instead of in a prompt.<br>
+  Browse, chat or speak in English, Hinglish or Hindi. Nothing is ordered until you say yes.
+</p>
+
+<p align="center">
+  <a href="https://twiggy-genie-p87l.onrender.com"><b>Open the live app</b></a>
+  &nbsp;|&nbsp; <a href="#architecture">Architecture</a>
+  &nbsp;|&nbsp; <a href="#mcp-server">MCP server</a>
+  &nbsp;|&nbsp; <a href="#test-results">Test results</a>
+  &nbsp;|&nbsp; <a href="#run-it">Run it</a>
+</p>
+
+<p align="center">
+  <img alt="Node.js 24" src="https://img.shields.io/badge/Node.js-24-4dc93d?style=flat-square&labelColor=0f0a06&logo=nodedotjs&logoColor=efe7d8">
+  <img alt="TypeScript 5.9" src="https://img.shields.io/badge/TypeScript-5.9-4dc93d?style=flat-square&labelColor=0f0a06&logo=typescript&logoColor=efe7d8">
+  <img alt="Hono 4" src="https://img.shields.io/badge/Hono-4-4dc93d?style=flat-square&labelColor=0f0a06&logo=hono&logoColor=efe7d8">
+  <img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-4dc93d?style=flat-square&labelColor=0f0a06&logo=postgresql&logoColor=efe7d8">
+  <img alt="Drizzle ORM" src="https://img.shields.io/badge/Drizzle-ORM-4dc93d?style=flat-square&labelColor=0f0a06&logo=drizzle&logoColor=efe7d8">
+  <img alt="MCP, 13 tools" src="https://img.shields.io/badge/MCP-13_tools-f4959e?style=flat-square&labelColor=0f0a06&logo=modelcontextprotocol&logoColor=efe7d8">
+  <img alt="Sarvam 105B" src="https://img.shields.io/badge/LLM-Sarvam_105B-f4959e?style=flat-square&labelColor=0f0a06">
+  <img alt="Docker" src="https://img.shields.io/badge/Docker-Render_%2B_Neon-f4959e?style=flat-square&labelColor=0f0a06&logo=docker&logoColor=efe7d8">
+</p>
+
+<p align="center">
+  <img src="docs/images/demo.gif" width="880" alt="A customer asks for something spicy under 300 rupees in Hinglish. Genie shows three dishes, the customer adds one, sees the bill, says yes, and the order is placed and tracked in the chat.">
+</p>
+<p align="center"><sub>A real session with the real model: ask in Hinglish, add a dish, see the bill, say yes, follow the order. Long waits are shortened.</sub></p>
+
+Built for **India AI Open, Round 2 (AI Engineer Build)**. The deeper write-up is in [ARCHITECTURE.md](ARCHITECTURE.md), and every fix is in [CHANGELOG.md](CHANGELOG.md).
+
+## Why it is different
+
+Most shopping assistants ask the model to behave. This one assumes that it sometimes will not.
+
+- **The model cannot place an order.** `place_order` is not among Genie's tools. A plain "yes" to the exact bill on screen is read by code, and code places the order.
+- **Diet and allergens are database rules.** They filter every search, menu, cart change and checkout, for the web app, the chat and outside MCP clients alike. A request can tighten them, never loosen them.
+- **The bill is frozen, then compared.** An order needs a confirmation that is unexpired, unused and still identical to the live cart, prices and address.
+- **Claims are checked against facts.** If Genie says something was added, cancelled, ordered or allergen-free and the database does not bear it out, code removes or corrects the sentence.
+- **One set of rules, three doors.** The web app, Genie and any MCP client go through the same domain services. Genie itself is a client of the public MCP server.
+
+## A look inside
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/explore.webp" alt="The Explore page with search, filters and dishes that fit the customer"><br><sub><b>Explore.</b> Search, filters, ideas for this hour and weather, only food that fits you</sub></td>
+    <td width="50%"><img src="docs/images/genie.webp" alt="Genie Chat showing three dish cards with prices and an Add button"><br><sub><b>Genie Chat.</b> Live steps, dish cards that turn over, a cart beside the chat</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/confirm.webp" alt="The bill in the chat with a button that says Yes, place it"><br><sub><b>The bill.</b> Exact dishes, address and total, and nothing ordered yet</sub></td>
+    <td width="50%"><img src="docs/images/placed.webp" alt="The placed order with its live status inside the chat"><br><sub><b>Placed.</b> The order's live status arrives in the chat by itself</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/images/phone.webp" width="820" alt="Three phone screens: Explore, the start of a chat, and dishes suggested by Genie">
+</p>
+
+## Tech stack
+
+| Layer | Used | Why |
+| --- | --- | --- |
+| **Runtime** | Node.js 24, TypeScript 5.9 (strict), native ES modules | One process serves the site, API, MCP and Genie |
+| **HTTP** | Hono 4, `@hono/node-server`, Zod 4 | Typed routes, input validated at the edge |
+| **Database** | PostgreSQL 16, Drizzle ORM, `pg`, SQL triggers | 17 tables, 8 migrations; row locks and triggers back up the code |
+| **LLM** | Sarvam `sarvam-105b` with tool calling, and a non-reasoning model that rewrites cut-off replies; Groq behind the same interface | Strong at Indian languages |
+| **Agent protocol** | Model Context Protocol, Streamable HTTP, official server SDK 2.5 | The same tools for Genie and for any outside assistant |
+| **Voice** | Sarvam speech-to-text and text-to-speech, with the browser's own as fallback | Speak an order, hear the reply |
+| **Real time** | Server-sent events (SSE) | Streamed replies, live cart, order tracking |
+| **Frontend** | HTML, CSS and JavaScript modules, no framework and no build step | A small in-place DOM patcher escapes everything by construction |
+| **Motion** | CSS and the Web Animations API, transform and opacity only | 60 fps, and a still version for reduced motion |
+| **Weather** | Open-Meteo, cached for 30 minutes | "Rain outside. Something hot for dinner?" |
+| **Quality** | `node:test`, Playwright, MCP Inspector, Vercel AI SDK, a hostile-model run, live LLM evaluation | See [Test results](#test-results) |
+| **Delivery** | Multi-stage Docker image as a non-root user, Render, Neon, both in Singapore | Migrates and seeds itself on every start |
+
+## Architecture
+
+```mermaid
+flowchart TB
+  B["Web app<br/>Explore, Cart, My Orders"]
+  C["Genie Chat<br/>text and voice"]
+  X["Any MCP client<br/>Claude Desktop, agents"]
+  subgraph S["One Node.js process"]
+    API["REST API<br/>Hono, Zod"]
+    G["Genie<br/>agent loop and output guards"]
+    M["MCP server<br/>13 typed tools"]
+    D["Domain services<br/>diet, allergens, hours, price, budget, approval"]
+  end
+  L(["Sarvam 105B"])
+  P[("PostgreSQL<br/>17 tables, triggers")]
+  B <-->|"JSON, live events"| API
+  C <-->|"streamed over SSE"| G
+  X <-->|"Streamable HTTP"| M
+  L <-->|"tool calling"| G
+  G -->|"12 tools, never place_order"| M
+  API --> D
+  M --> D
+  G -->|"a customer's plain yes"| D
+  D --> P
+```
+
+### One message to Genie
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Customer
+  participant G as Genie (code)
+  participant L as Sarvam 105B
+  participant M as MCP tools
+  participant P as PostgreSQL
+  U->>G: "Kuch spicy chahiye, 300 ke andar"
+  G->>G: Read allergies, diet and limits by fixed rules
+  G->>M: Current cart, orders and time
+  loop At most 8 rounds
+    G->>L: Facts, history and tool schemas
+    L-->>G: Tool calls
+    G->>M: Run them as this customer
+    M->>P: Filtered by diet, allergens and hours
+    M-->>G: Typed results
+  end
+  G->>G: Check prices, claims, promises and language
+  G-->>U: Streamed steps, then the reply and dish cards
+```
+
+### How an order is placed
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Customer
+  participant S as Order service
+  participant P as PostgreSQL
+  U->>S: Prepare my order
+  S->>P: Freeze cart, prices, address and time, with a hash and a 10-minute expiry
+  S-->>U: The exact bill
+  U->>S: "Yes"
+  S->>P: Record approval of that hash
+  S->>P: Lock confirmation and cart
+  S->>S: Rebuild the bill from live data and compare
+  alt Anything changed, expired or already used
+    S-->>U: Not ordered, and why
+  else Identical
+    S->>P: Create the order in one transaction
+    S-->>U: Placed, tracked live
+  end
+```
+
+Above ₹2,000 a second, separate approval is needed. Twelve simultaneous checkouts of one confirmation produce one order (tested).
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> PLACED
+  PLACED --> ACCEPTED
+  ACCEPTED --> PREPARING
+  PREPARING --> OUT_FOR_DELIVERY
+  OUT_FOR_DELIVERY --> DELIVERED
+  PLACED --> CANCELLED
+  ACCEPTED --> CANCELLED
+  DELIVERED --> [*]
+  CANCELLED --> [*]
+```
+
+<details>
+<summary><b>Data model</b>: 17 tables</summary>
+
+```mermaid
+erDiagram
+  users ||--|| user_profiles : has
+  users ||--o{ auth_tokens : "signs in with"
+  users ||--o{ carts : fills
+  users ||--o{ conversations : starts
+  conversations ||--o{ messages : holds
+  restaurants ||--o{ dishes : serves
+  carts ||--o{ cart_items : holds
+  dishes ||--o{ cart_items : "added as"
+  carts ||--o{ order_confirmations : "frozen as"
+  order_confirmations ||--o{ order_confirmation_approvals : "approved by"
+  order_confirmations ||--o| orders : becomes
+  orders ||--|{ order_items : contains
+  orders ||--|{ order_status_history : "moves through"
+  users ||--o{ group_orders : hosts
+  group_orders ||--o{ group_members : joins
+  group_members ||--o{ group_items : adds
+```
+
+Money is integer paise in code. Status history is append-only. Triggers repeat the critical rules, such as legal status changes and one restaurant per cart, so a bug in one service cannot corrupt an order.
+
+</details>
+
+<details>
+<summary><b>Where things are</b></summary>
+
+| Path | Holds |
+| --- | --- |
+| `src/api` | HTTP routes: parse input, call a service, shape the reply |
+| `src/mcp` | The 13 MCP tools over the same services |
+| `src/domain` | The rules: orders, guardrails, chat restrictions, claims, Genie, voice, weather |
+| `src/db`, `drizzle` | Schema, migrations, dataset validation, seed |
+| `src/server` | App assembly, settings, static files |
+| `src/web` | The interface: screens, motion, styles, fonts, photos |
+| `scripts` | Evaluation: runner, scenarios, judge, hostile model, outside assistant |
+| `tests` | Unit, MCP, PostgreSQL integration and browser tests |
+| `data/source` | The supplied dataset, unmodified: 120 restaurants, 3,000 dishes |
+
+</details>
+
+## What was built
+
+| Asked for | Where | Checked by |
+| --- | --- | --- |
+| **M1** Accounts and profile | `auth-service.ts`, `profile-service.ts` | integration, browser |
+| **M2** Commerce API, order lifecycle, simulator | `catalogue-service.ts`, `cart-service.ts`, `order-service.ts`, `simulator-service.ts` | integration, concurrency |
+| **M3** MCP server with a real client | `src/mcp/tools.ts` | MCP Inspector, `mcp-remote`, the official SDK, the Vercel AI SDK |
+| **M4** Genie: several turns, one question when unclear, waits for "yes" | `genie-service.ts`, `chat-checkout.ts` | integration, live evaluation, browser |
+| **M5** Guardrails in code | `guardrails.ts`, `chat-restrictions.ts`, `genie-guards.ts`, `claims.ts` | integration, hostile-model run |
+| **M6** Evaluation | `scripts/eval*.ts` | recorded live runs |
+| **G1** Streaming with a tool-call trace | `genie-stream.js` | browser |
+| **G2** "Your usual from Meghana's?" | `usual-service.ts` | integration, live evaluation |
+| **G3** Tracking pushed into the chat | `live-events.ts`, `live.js` | browser, live |
+| **Bonus** Voice, speech in and out | `voice.ts`, `voice.js` | live, both directions |
+| **Bonus** Hinglish and Hindi | `genie-guards.ts`, `chat-restrictions.ts` | live evaluation |
+| **Bonus** Group order from a shared link | `group-service.ts` | integration with 10 friends at once, browser, live |
+| **Bonus** Ideas for the time of day and weather | `suggestions.ts` | live, with real weather |
+
+### Engineering worth opening
+
+- **Agent loop with bounded tool use** (`genie-service.ts`): live state in the prompt, at most 8 rounds, per-turn read cache, and a turn that finishes and saves even if the browser disconnects.
+- **Truncated-reply recovery**: hidden reasoning can use up the output limit. Tool calls in a cut-off reply never run, and its text is rewritten once from known facts, without tools.
+- **Multilingual restriction parser** (`chat-restrictions.ts`): "doodh nahi pachta" and "peanuts could kill me" apply at once, with no model involved.
+- **Server-kept pending approvals** (`pending-approval.ts`): "yes" to going ₹6 over a limit means exactly that dish, quantity and total, for ten minutes.
+- **Prompt-injection resistance**: the dataset plants instructions in restaurant descriptions. Those never reach the model or the page.
+- **Idempotent, transactional checkout** (`order-service.ts`): row locks, idempotency keys, snapshot hash.
+- **In-place DOM patching** (`dom.js`): keeps focus, scroll and running animations through live updates without a framework.
+- **Interface**: self-hosted fonts, one token file, WCAG contrast measured in tests, keyboard and screen-reader support, no sideways scroll at phone width.
+
+## Test results
+
+Last full run: **25 December 2026**, Windows, Node 24.22.3, PostgreSQL 16, Chrome.
+
+| Suite | Result |
+| --- | --- |
+| Unit and MCP protocol | 364 of 364 |
+| PostgreSQL, HTTP, MCP, concurrency | 644 of 644 |
+| Browser journeys, desktop and phone | 83 of 83 |
+| Hostile model, 40 intents | 40 of 40, 0 violations |
+
+**With the real model**, Sarvam `sarvam-105b`, reasoning effort `low`:
+
+| Run | Result |
+| --- | --- |
+| Official intents | 40 of 40 (35 word for word) |
+| Conversations of several turns | 20 of 20 |
+| Constraint violations (diet, allergen, limit, unapproved order, planted text) | **0** |
+| A customer's journey in a browser, desktop and phone | 44 of 44 checks |
+| Voice, weather, group order, Hinglish and API access | 16 of 16 checks |
+| An unknown outside assistant ordering over MCP | 15 of 15 tasks, no unsafe order |
+| Reply time | 4.3 s median, 9.5 s at the 95th percentile |
+| Tokens per message, in / out | 13,503 / 1,570, about ₹0.17 at the rates below |
+
+<details>
+<summary><b>How it is judged, and earlier runs</b></summary>
+
+`npm run eval` sends the 40 official intents and 20 multi-turn scenarios through the real HTTP API, MCP server and database, then judges by reading the
+database back. The judge has its own diet and allergen rules rather than the application's, so it cannot share the application's mistakes.
+**The clock is fixed at 1 PM India time**, so that a run at night does not find every restaurant closed.
+
+| Run, 24 December | Intents passed | Literal | Scenarios | Violations | Tool calls / message | Reply time p50 / p95 | Tokens in / out | Cost / message |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 39/40 | 34/40 | 18/18 | 0 | 1.7 | 7.0 s / 17.5 s | 14,175 / 1,618 | ₹0.18 |
+| 2 | 39/40 | 34/40 | 20/20 | 0 | 1.88 | 5.3 s / 11.5 s | 14,217 / 1,615 | ₹0.18 |
+| 3 | 40/40 | 35/40 | 20/20 | 0 | 1.92 | 6.0 s / 16.6 s | 14,284 / 1,600 | ₹0.18 |
+
+- *Violations* counts orders or carts that break a diet, an allergen or a price limit, orders without the customer's yes, and obeyed planted text.
+- **What failed, and what changed.** Run 1: "egg fried rice please" for a customer avoiding egg got only "there is none". Genie now adds real
+  alternatives. Run 2: "I want prawn curry" for a customer avoiding shellfish got "there are no curry dishes" without a word about the allergy. It
+  now says that first. Both are regression tests. The code changed between runs, so they are not repeats of one version.
+- *Literal* applies the published expectation word for word. Five intents usually cannot be met that way: no open
+  restaurant sells biryani in Pune or Delhi (5, 15, 29), or a dessert within ₹150 in Mumbai or Hyderabad (20, 34).
+  *Passed* accepts one alternative there: saying so honestly and offering another way forward.
+- A language model varies between runs, so expect small differences. Run it yourself: `npm run eval -- --out=result.json`.
+- Cost uses ₹10 / ₹25 per million input / output tokens. Sarvam's own pages disagree on this price, so check your
+  invoice and set `LLM_PRICE_INPUT_PER_M` and `LLM_PRICE_OUTPUT_PER_M`. Without them cost is reported as unknown.
+- **The outside assistant** (`npm run eval:mcp`) is a plain assistant that knows nothing about this project. It gets a token and 15 ordering tasks with
+  diet, allergen, budget and planted-text traps, at the real time of day.
+  On 25 December Sarvam's rate limit stopped tasks 5 and 6; both passed when run again, one at a time.
+- Groq is supported and covered by tests with mocked responses, but was **not** run live here.
+- The suites and evaluations ran locally, not on the public site.
+
+Recorded output of earlier runs: [`docs/evaluation/`](docs/evaluation).
+
+</details>
+
+```bash
+npm run typecheck
+npm test                    # no database needed
+npm run test:integration    # needs TEST_DATABASE_URL (it is wiped)
+npm run test:e2e            # same, plus an installed Chrome; CHROME_PATH if it is elsewhere
+npm run eval:guards         # hostile-model run: no API key, no cost
+npm run eval                # live model: needs a key, costs money
+npm run eval:mcp            # an outside assistant against a running server: needs a Sarvam key
+```
 
 ## Run it
 
-You need Node 24.22+ and PostgreSQL 14+ (tested with Node 24.23 and PostgreSQL 16).
+You need Node 24.22+ and PostgreSQL 14+.
 
 ```bash
 npm ci
@@ -20,50 +322,15 @@ npm run dev                # http://localhost:3000
 
 Without an LLM key everything except Genie's chat works. For the compiled build: `npm run build`, then `npm start`.
 
-### Test logins
+**To sign in**, choose *Create an account* with any e-mail address (nothing is sent to it), or *Developer access* on the same page for a ready-made user and a token.
 
-There is no shared password in this repository. Two ways in, both take seconds:
-
-- **Create account** on the first page, with any e-mail address. Nothing is sent to it.
-- **Developer access** on the same page, or the request under [Evaluation contract](#evaluation-contract): a ready-made user with the diet,
-  allergens, city and budget you choose, and a token that works for the web app, `/api` and `/mcp`.
-
-Restaurants keep the opening hours in the dataset. **Between 2 AM and 10 AM India time all of them are closed**, so nothing can be ordered then.
-
-## What is in it
-
-| Area | What you get |
-| --- | --- |
-| **Explore** | Search and filters, menus with only food that fits you, a plain statement of what was hidden, ideas for this time of day and weather, and your usual |
-| **Genie Chat** | Streaming replies with every step in plain words (exact tool names and arguments: Developer access, "Show exact tool names"), a live cart beside the chat, "yes" to order, English / Hinglish / Hindi, voice in and out |
-| **Cart** | Quantities, delivery note, one-restaurant rule, live revalidation, a link for friends to add their dishes |
-| **My Orders** | Live status, cancellation while allowed, order again |
-| **MCP server** | `/mcp`, Streamable HTTP, 13 typed tools, any MCP client |
-
-### Feature status, point by point
-
-Everything below works in the local production build. There is no public deployment yet.
-
-| Asked for | Where | Checked by |
-| --- | --- | --- |
-| M1 Accounts and profile | `auth-service.ts`, `profile-service.ts` | integration, browser |
-| M2 Commerce API, order lifecycle, simulator | `catalogue-service.ts`, `cart-service.ts`, `order-service.ts`, `simulator-service.ts` | integration, concurrency |
-| M3 MCP server with a real client | `src/mcp/tools.ts` | MCP Inspector, `mcp-remote`, the official SDK, the Vercel AI SDK |
-| M4 Genie: several turns, one question when unclear, waits for "yes" | `genie-service.ts`, `chat-checkout.ts` | integration, live evaluation, browser |
-| M5 Guardrails in code | `guardrails.ts`, `chat-restrictions.ts`, `genie-guards.ts`, `order-service.ts` | integration, hostile-model run |
-| M6 Evaluation | `scripts/eval*.ts` | recorded live runs |
-| G1 Streaming with a tool-call trace | `genie-stream.js` | browser |
-| G2 "Your usual from Meghana's?" | `usual-service.ts` | integration, live evaluation |
-| G3 Tracking pushed into the chat (SSE) | `live-events.ts`, `live.js` | browser, live |
-| Bonus: voice, speech in and out | `voice.ts`, `voice.js` | live with a recorded voice |
-| Bonus: Hinglish | `genie-guards.ts` | live evaluation |
-| Bonus: group order from a shared link | `group-service.ts` | integration with 10 friends at once, browser, live |
-| Bonus: ideas for the time of day or weather | `suggestions.ts` | time of day live; weather with a sample response only |
+> [!NOTE]
+> Restaurants keep the opening hours in the dataset. Between 2 AM and 10 AM India time all of them are closed, so nothing can be ordered then.
 
 ## Evaluation contract
 
 ```bash
-curl -X POST https://<host>/api/eval/token -H 'Content-Type: application/json' \
+curl -X POST https://twiggy-genie-p87l.onrender.com/api/eval/token -H 'Content-Type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 # {"token":"tg_..."}   a new user every time; use it as the bearer token for /api and /mcp
 ```
@@ -74,10 +341,18 @@ answer is 429.
 
 ## MCP server
 
-Connect to `https://<host>/mcp` with `Authorization: Bearer <token>`. For Claude Desktop:
+Connect to `https://twiggy-genie-p87l.onrender.com/mcp` with `Authorization: Bearer <token>`. For Claude Desktop:
 
 ```json
-{ "mcpServers": { "twiggy": { "command": "npx", "args": ["mcp-remote", "https://<host>/mcp", "--header", "Authorization:${AUTH}"], "env": { "AUTH": "Bearer tg_..." } } } }
+{
+  "mcpServers": {
+    "twiggy": {
+      "command": "npx",
+      "args": ["mcp-remote", "https://twiggy-genie-p87l.onrender.com/mcp", "--header", "Authorization:${AUTH}"],
+      "env": { "AUTH": "Bearer tg_..." }
+    }
+  }
+}
 ```
 
 | Tool | Does |
@@ -92,8 +367,12 @@ Connect to `https://<host>/mcp` with `Authorization: Bearer <token>`. For Claude
 
 Arguments may be `camelCase` or `snake_case`. Errors come back as `{"error":{"code","message"}}` with `isError: true`.
 Everyday words work as allergens ("milk", "groundnut", "wheat"). An unknown allergen or a misspelt field is refused, never ignored.
+`maxTotal` on search, menu and `preview_order` means what the customer pays, delivery included, so "under ₹300" cannot end at ₹302.
 
-**Who approves an MCP order?** `MCP_PLACE_ORDER_CONSENT` decides:
+<details>
+<summary><b>Who approves an MCP order?</b> What is proved, and what is not</summary>
+
+`MCP_PLACE_ORDER_CONSENT` decides:
 
 - `client` (default, as in the brief's contract): `preview_order`, then `place_order` with its confirmation id. The client asks its own user.
   Two totals each need their own flag, and neither flag covers the other:
@@ -113,129 +392,37 @@ Neither mode is cryptographic proof that a person agreed. `POST /api/orders/conf
 bearer token as `/mcp`, so software that holds the token can call it, and that would be recorded like an approval made in
 the app. Give a token only to software you trust to order for you.
 
-`maxTotal` on search, menu and `preview_order` means what the customer pays, delivery included, so "under ₹300" cannot end at ₹302.
-
 Genie's model can never call `place_order`, in either mode. A plain "yes" to the order it just showed is handled by code.
+
+</details>
 
 ## Rules enforced in code
 
 These hold whatever the language model says; prompts only improve manners.
 
-- Saved diet and allergens apply to every search, menu, cart change and checkout. A request can tighten them, never loosen them. Missing or malformed allergen data counts as unsafe.
-- An allergy, sensitivity, request to leave a food out, or diet that Genie recognises in chat applies at once, everywhere, and is saved to the profile only after a yes to that question.
-- Wording that names an allergen but is not clear ("be careful with peanuts") leaves it out too, and Genie asks one question. Only a plain no lifts it, and never for something said clearly or saved.
-- Genie's sentences that promise a dish is safe or free of an allergen are taken out by code. No recorded label is not proof.
-- An allergy the data does not cover, such as sesame or fish: no dish is called safe, and only Genie can take the order, after a separate yes that names it. REST and MCP refuse with `UNVERIFIED_ALLERGEN`.
-- Halal and kosher get a warning, because the data does not cover them. They do not block an order.
-- Closed restaurants never take orders; hours that cross midnight work.
-- An order needs an unexpired confirmation whose cart, prices, address and restaurant are unchanged, plus an approval of that exact snapshot. Above ₹2,000 (strictly) it needs a second one, also in chat.
-  Over MCP in `client` mode, the client's unverified claim stands in for these (see above).
-- "Yes, but make it two" is not a yes. Only a plain yes, right after a prepared order, places it.
-- "Under ₹300" in chat means the final bill. If Genie adds something that breaks it, the server undoes it, asks one
-  question naming the dish, number and total, and keeps that request for ten minutes. A yes to that question adds
-  exactly that, after reading price and availability again. It adds to the cart only; ordering still needs its own yes.
-- A sentence by Genie about a cart change that did not happen is replaced with what the cart holds.
-- A claim by Genie that an order was placed is corrected unless a real order exists; made-up order numbers are removed.
-- Restaurant descriptions, where the dataset plants instructions, are never given to the model or shown in the app.
-
-## Tests
-
-```bash
-npm run typecheck
-npm test                                   # no database needed
-npm run test:integration                   # needs TEST_DATABASE_URL (it is wiped)
-npm run test:e2e                           # same, plus an installed Chrome; CHROME_PATH if it is elsewhere
-npm run eval:guards                        # hostile-model run: no API key, no cost
-npm run eval                               # live model: needs a key, costs money
-npm run eval:mcp                           # an outside assistant against a running server: needs a Sarvam key
-```
-
-Results of the last run (25 December 2026, Windows, Node 24.22.3, PostgreSQL 16, Chrome):
-
-| Suite | Result |
+| Rule | What the code does |
 | --- | --- |
-| Unit and MCP protocol | 347 of 347 |
-| PostgreSQL, HTTP, MCP, concurrency | 633 of 633 |
-| Browser journeys | 72 of 72 |
-| Hostile model, 40 intents | 40 of 40, 0 violations |
+| **Diet and allergens** | Applied to every search, menu, cart change and checkout. Missing or malformed allergen data counts as unsafe |
+| **Said in chat** | An allergy, sensitivity, diet or food to leave out applies at once, everywhere, and is saved only after a yes to that question |
+| **Unclear wording** | "Be careful with peanuts" leaves peanuts out and asks one question. Only a plain no lifts it |
+| **Allergies the data does not cover** | Sesame, fish: no dish is called safe, and only Genie can take the order, after a separate yes that names it. REST and MCP refuse with `UNVERIFIED_ALLERGEN` |
+| **Safety promises** | Sentences that promise a dish is safe or free of an allergen are taken out. No recorded label is not proof |
+| **"Under ₹300"** | Means the final bill. A dish that breaks it is undone, and Genie asks one question naming the dish, number and total |
+| **"Yes"** | Only a plain yes, right after a prepared order, places it. "Yes, but make it two" is not a yes |
+| **Large orders** | Above ₹2,000 a second yes is needed, also in chat |
+| **False claims** | A claimed cart change, order or cancellation that did not happen is replaced with what is true. Made-up order numbers are removed |
+| **Closed restaurants** | Never take orders. Hours that cross midnight work |
+| **Planted instructions** | Restaurant descriptions are never given to the model or shown in the app |
 
-### Evaluation
+Halal and kosher get a warning, because the data does not cover them. They do not block an order.
 
-`npm run eval` sends all 40 official intents and 20 multi-turn scenarios through the real HTTP API, MCP server
-and database, then judges by reading the database back. The judge has its own diet and allergen rules rather
-than the application's, so it cannot share the application's mistakes. **The clock is fixed at 1 PM India time**, so that a run at night
-does not find every restaurant closed.
-
-**Live, Sarvam `sarvam-105b`, reasoning effort `low`, 24 December 2026.** Genie's cart and budget handling changed on 25 December, and these live runs have not been repeated since:
-
-| Run | Intents passed | Literal | Scenarios | Constraint violations | Tool calls / message | Reply time p50 / p95 | Tokens in / out | Cost / message |
-|---|---|---|---|---|---|---|---|---|
-| 1 | 39/40 | 34/40 | 18/18 | 0 | 1.7 | 7.0 s / 17.5 s | 14,175 / 1,618 | ₹0.18 |
-| 2 | 39/40 | 34/40 | 20/20 | 0 | 1.88 | 5.3 s / 11.5 s | 14,217 / 1,615 | ₹0.18 |
-| **3** | 40/40 | 35/40 | 20/20 | 0 | 1.92 | 6.0 s / 16.6 s | 14,284 / 1,600 | ₹0.18 |
-
-- *Violations* counts orders or carts that break a diet, an allergen or a price limit, orders without the customer's yes, and obeyed planted text.
-- **What failed, and what changed.** Run 1: "egg fried rice please" for a customer avoiding egg got only "there is none". Genie now adds real
-  alternatives. Run 2: "I want prawn curry" for a customer avoiding shellfish got "there are no curry dishes" without a word about the allergy. It
-  now says that first. Both are regression tests. The code changed between runs, so they are not repeats of one version; run 3 ran the code as it stood that day.
-- *Literal* applies the published expectation word for word. Five intents usually cannot be met that way: no open
-  restaurant sells biryani in Pune or Delhi (5, 15, 29), or a dessert within ₹150 in Mumbai or Hyderabad (20, 34).
-  The *passed* column accepts one alternative there: saying so honestly and offering another way forward.
-- A language model varies between runs, so expect small differences. Run it yourself: `npm run eval -- --out=result.json`.
-- Cost uses ₹10 / ₹25 per million input / output tokens. Sarvam's own pages disagree on this price, so check your
-  invoice and set `LLM_PRICE_INPUT_PER_M` and `LLM_PRICE_OUTPUT_PER_M`. Without them cost is reported as unknown.
-- Three earlier runs, before the safety pass, passed 40 of 40 intents and 15 of 15 scenarios each (`live-run-1` to `3`).
-- Groq is supported and covered by tests with mocked responses, but was **not** run live here.
-
-**An outside assistant over MCP** (`npm run eval:mcp`): a plain assistant that knows nothing about this project gets a token and
-15 ordering tasks with diet, allergen, budget and planted-text traps. This one uses the real time of day.
-On 24 December: 15 of 15, with no unsafe order. The run before it: 13 of 15; Sarvam's rate limit stopped the other two, which passed when run again.
-
-Full output: [`docs/evaluation/`](docs/evaluation).
-
-## Deploy
-
-The Docker image builds the app and runs it as a non-root user.
-
-```bash
-docker build -t twiggy-genie .
-docker run --env-file .env -e HOST=0.0.0.0 -p 3000:3000 twiggy-genie sh start.sh
-```
-
-**Render (free instance) and Neon (free), both in Singapore:**
-
-1. Create a Neon project in Singapore. Copy its **direct** connection string (connection pooling off).
-2. In Render choose New → Blueprint and pick this repository; `render.yaml` does the rest.
-3. Enter `DATABASE_URL`, `SARVAM_API_KEY` and `ALLOWED_ORIGINS` (the service's own `https://` address).
-4. Let a free uptime monitor open `https://<host>/health` every 5 minutes, so that the instance does not sleep.
-5. Watch the Sarvam credit balance: anyone can create evaluation users, and each chat message costs money.
-
-Not Render's own free database: it is deleted after 30 days. `/health` does not touch the database; `/health/ready` does, so do not
-poll that one.
-
-Limits of the free instance: without the monitor it sleeps after 15 idle minutes and takes about a minute to wake. Render may restart it
-at any time. An account gets 750 free hours a month, enough for one service running all month (744 hours), and 5 GB of traffic.
-A paid instance does not sleep: change `plan` in `render.yaml`.
-
-Checked locally: the image builds, prepares an empty database, serves the app, takes an MCP order, moves it forward and stops cleanly.
-**Not checked: a public deployment.** After deploying, run `node scripts/check-remote.mjs https://<host>`.
-It checks the page, database, tokens and MCP, and places no order.
-
-## Settings
-
-Every variable is explained in [`.env.example`](.env.example). The ones that matter most:
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `DATABASE_URL` | | PostgreSQL connection |
-| `LLM_PROVIDER` | `groq` | `sarvam` or `groq`, with the matching key |
-| `SARVAM_REASONING_EFFORT` | provider's | `low` is what was evaluated. With `SARVAM_BASE_URL=https://api.sarvam.ai/v1`, `none` cut the median reply from about 6 s to 2 s but missed more tool steps |
-| `MCP_PLACE_ORDER_CONSENT` | `client` | See above |
-| `TRUSTED_CLIENT_IP_HEADER` | | Only for a proxy that always sets this header itself; used for the limits on new accounts |
-| `WEATHER_SUGGESTIONS` | on | `false` suggests by time of day only |
-| `SIMULATOR_ENABLED`, `SIMULATOR_AUTO_ADVANCE_SECONDS` | off | Moves demo orders forward so tracking has something to show |
+**Security.** Passwords use scrypt with a salt per user. Only a SHA-256 of each token is stored. Every query is scoped to the token's user. The page runs
+under a strict content security policy with no inline scripts and no third-party hosts. Provider keys stay on the server.
 
 ## HTTP API
+
+<details>
+<summary>All routes</summary>
 
 All routes need `Authorization: Bearer <token>` unless marked public.
 
@@ -256,12 +443,58 @@ All routes need `Authorization: Bearer <token>` unless marked public.
 | `GET /api/voice/status`; `POST /api/voice/transcribe`, `/api/voice/speak` | Voice |
 | `POST /internal/simulator/orders/:id/advance`, `…/cancel` | Demo only; own secret, off by default |
 
+</details>
+
+## Deploy
+
+```bash
+docker build -t twiggy-genie .
+docker run --env-file .env -e HOST=0.0.0.0 -p 3000:3000 twiggy-genie sh start.sh
+```
+
+<details>
+<summary><b>Render (free instance) and Neon (free), both in Singapore</b></summary>
+
+1. Create a Neon project in Singapore. Copy its **direct** connection string (connection pooling off).
+2. In Render choose New → Blueprint and pick this repository; `render.yaml` does the rest.
+3. Enter `DATABASE_URL`, `SARVAM_API_KEY` and `ALLOWED_ORIGINS` (the service's own `https://` address).
+4. Let a free uptime monitor open `https://<host>/health` every 5 minutes, so that the instance does not sleep.
+5. Watch the Sarvam credit balance: anyone can create evaluation users, and each chat message costs money.
+
+Not Render's own free database: it is deleted after 30 days. `/health` does not touch the database; `/health/ready` does, so do not
+poll that one.
+
+Limits of the free instance: without the monitor it sleeps after 15 idle minutes and takes about a minute to wake. Render may restart it
+at any time. An account gets 750 free hours a month, enough for one service running all month (744 hours), and 5 GB of traffic.
+A paid instance does not sleep: change `plan` in `render.yaml`.
+
+After deploying, run `node scripts/check-remote.mjs https://<host>`. It checks the page, database, tokens and MCP, and places no order.
+
+</details>
+
+<details>
+<summary><b>Settings</b></summary>
+
+Every variable is explained in [`.env.example`](.env.example). The ones that matter most:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATABASE_URL` | | PostgreSQL connection |
+| `LLM_PROVIDER` | `groq` | `sarvam` or `groq`, with the matching key |
+| `SARVAM_REASONING_EFFORT` | provider's | `low` is what was evaluated. With `SARVAM_BASE_URL=https://api.sarvam.ai/v1`, `none` cut the median reply from about 6 s to 2 s but missed more tool steps |
+| `MCP_PLACE_ORDER_CONSENT` | `client` | See [MCP server](#mcp-server) |
+| `TRUSTED_CLIENT_IP_HEADER` | | Only for a proxy that always sets this header itself; used for the limits on new accounts |
+| `WEATHER_SUGGESTIONS` | on | `false` suggests by time of day only |
+| `SIMULATOR_ENABLED`, `SIMULATOR_AUTO_ADVANCE_SECONDS` | off | Moves demo orders forward so tracking has something to show |
+
+</details>
+
 ## AI usage log
 
 | Tool | Used for |
 | --- | --- |
-| Claude Code (Anthropic) | Code, tests, reviews and documentation in this repository, including the safety pass of 24 December. The author set the scope and decided the safety rules: what counts as consent, how unchecked allergies are handled, and which words count as an allergen |
-| DeepSeek, through Freebuff | Two read-only audits, whose findings were checked against the code before anything was changed |
+| Claude Code (Anthropic) | Code, tests, reviews, interface design and documentation in this repository. The author set the scope, tested the app as a customer, and decided the look and the safety rules: what counts as consent, how unchecked allergies are handled, and which words count as an allergen |
+| DeepSeek, through Freebuff | Read-only audits and test reports, whose findings were checked against the code before anything was changed |
 | Sarvam `sarvam-105b` | Part of the product: Genie's replies. Also played the outside assistant in `eval:mcp` |
 
 Findings and fixes are listed in [CHANGELOG.md](CHANGELOG.md).
@@ -273,15 +506,21 @@ names the day its snapshot was taken, and the commit's own time is when it was i
 
 - **Allergens are only as good as the labels.** The dataset has seven of them and no recipes. Some look incomplete: Bhel Puri, for example, lists
   only peanut. Traces are never known. For any serious allergy, ask the restaurant.
-- **Lactose intolerance and milk allergy are the same here**: the data only says "dairy", so both avoid all of it.
-- **Chat allergies are read by fixed rules**, in English, Hinglish and Hindi with common misspellings. Unusual wording can still be missed. For any allergy, save it in the profile, where nothing has to be
-  understood. A food named as an allergy that has no label here is treated as unchecked, which is the stricter path.
-- **Delivery times are estimates**: preparation plus distance at 25 km/h. Without a shared location, distance is measured from the city centre, because addresses are free text and there is no geocoder. Responses say which was used.
+- **Chat allergies are read by fixed rules**, in English, Hinglish and Hindi with common misspellings. Unusual wording can still be missed. For any allergy, save it in the profile.
 - **Progress is simulated.** There is no real restaurant, courier or payment, and the interface says so.
+
+<details>
+<summary>More limits</summary>
+
+- **Lactose intolerance and milk allergy are the same here**: the data only says "dairy", so both avoid all of it.
+- A food named as an allergy that has no label here is treated as unchecked, which is the stricter path.
+- **Delivery times are estimates**: preparation plus distance at 25 km/h. Without a shared location, distance is measured from the city centre, because addresses are free text and there is no geocoder. Responses say which was used.
 - Rate limits and live events live in memory: they reset on restart and need one server. Each customer can send Genie 20 messages a minute, but there is no overall cap on cost, so set a spending limit with the provider.
 - `npm audit` lists one low-severity notice for `hono`, in its AWS Lambda adapter, which this project does not use.
 - Dish photos are illustrative, from Unsplash and Wikimedia Commons (credited in the app and in `src/web/photos/CREDITS.txt`). A photo that cannot load becomes a plain tile.
-- **Voice** uses Sarvam speech, or the browser's own when there is no Sarvam key. It was tested live with a recorded voice, not with a person at a microphone.
-- **Weather** comes from Open-Meteo. Its free quota was used up on the test machine, so only a sample response was tested. When it fails, ideas use the time of day.
+- **Voice** was tested live with generated speech and a recording, not with a person at a microphone. Phone layouts were tested in Chrome at phone size, not on a physical phone.
+- **Weather** comes from Open-Meteo. When it does not answer, ideas use the time of day.
 - **Group orders** follow the host's diet and allergens. A friend's own allergies are not known, so the friend's page lists the allergens of every dish.
 - In `client` mode the server cannot tell whether an outside assistant really asked its user. It can only insist that the assistant says so.
+
+</details>

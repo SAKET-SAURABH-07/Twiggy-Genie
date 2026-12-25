@@ -181,10 +181,10 @@ export function quantitiesWanted(changes: QuantityChange[], items: InCart[], nam
 const KARNA = String.raw`(?:kar|karo|karna|karni|karein|kariye|kijiye|kijiyega|kariyega|dena)`
 /** The whole clause only says not to place the order. It says nothing against changing the cart. */
 const NO_ORDER = [
-  re(String.raw`^(?:jab tak .{1,80}\s)?(?:(?:abhi|aap|please|plz|filhaal|mera|meri|yeh|ye|is|ise|the|final|naya|koi|bhi|ko|ji|bas|ok|haan)\s+)*(?:order|checkout)\s+(?:(?:ko|abhi|bhi|place|confirm|book|final|submit)\s+)*(?:mat|nahi|nahin|na)\s+(?:(?:place|confirm|book)\s+)?(?:${KARNA})(?:\s+(?:hai|abhi|please|plz|ji|bhai|yaar))*(?:\s+(?:jab tak|bina)\s.*)?$`),
-  re(String.raw`^(?:(?:abhi|please|ise|isko)\s+)*(?:place|confirm)\s+(?:mat|nahi|nahin|na)\s+(?:${KARNA})(?:\s+(?:hai|abhi|please))*$`),
-  re(String.raw`^(?:(?:please|just|also|so|now|still|you|should|must)\s+)*(?:do not|don'?t|never|without)\s+(?:actually\s+)?(?:plac(?:e|ing)|order(?:ing)?|confirm(?:ing)?|book(?:ing)?|submit(?:ting)?|check(?:ing)? ?out)(?:\s+(?:it|this|that|the|my|an|any|anything|order|orders|yet|now|for|just|right|me|please))*(?:\s+(?:until|till|before|unless|without)\s.*)?$`),
-  /^(?:(?:अभी|कृपया|यह|ये|इस|मेरा|को)\s+)*(?:ऑर्डर|आर्डर)(?:\s+(?:को|अभी|प्लेस|कन्फर्म|बुक))*\s+(?:मत|नहीं)\s+(?:प्लेस\s+)?(?:कर\S*)(?:\s+है)?$/u,
+  re(String.raw`^(?:jab tak .{1,80}\s)?(?:(?:abhi|bilkul|aap|please|plz|filhaal|mera|meri|yeh|ye|is|ise|the|final|naya|koi|bhi|ko|ji|bas|ok|haan)\s+)*(?:order|checkout)\s+(?:(?:ko|abhi|bilkul|bhi|place|confirm|book|final|submit)\s+)*(?:mat|nahi|nahin|na)\s+(?:(?:place|confirm|book)\s+)?(?:${KARNA})(?:\s+(?:hai|abhi|please|plz|ji|bhai|yaar))*(?:\s+(?:jab tak|bina)\s.*)?$`),
+  re(String.raw`^(?:(?:abhi|please|ise|isko)\s+)*(?:place|confirm)\s+(?:bilkul\s+(?:bhi\s+)?)?(?:mat|nahi|nahin|na)\s+(?:${KARNA})(?:\s+(?:hai|abhi|please))*$`),
+  re(String.raw`^(?:(?:please|just|also|so|now|still|you|should|must|absolutely|definitely)\s+)*(?:do not|don'?t|never|without)\s+(?:actually\s+)?(?:plac(?:e|ing)|order(?:ing)?|confirm(?:ing)?|book(?:ing)?|submit(?:ting)?|check(?:ing)? ?out)(?:\s+(?:it|this|that|the|my|an|any|anything|order|orders|yet|now|for|just|right|me|please))*(?:\s+(?:until|till|before|unless|without)\s.*)?$`),
+  /^(?:(?:अभी|कृपया|यह|ये|इस|मेरा|को)\s+)*(?:ऑर्डर|आर्डर)(?:\s+(?:को|अभी|बिल्कुल|बिलकुल|भी|प्लेस|कन्फर्म|बुक))*\s+(?:मत|नहीं)\s+(?:प्लेस\s+)?(?:कर\S*)(?:\s+है)?$/u,
 ]
 /** Only says to add nothing besides what was asked for. */
 const NO_NEW_DISH = [
@@ -193,7 +193,7 @@ const NO_NEW_DISH = [
   /^(?:(?:please|just|with|add)\s+)*(?:no (?:new|other|extra|additional) (?:dish|dishes|item|items)|nothing (?:else|new))$/u,
   /^(?:(?:कोई|कुछ)\s+)?(?:नई|नयी|नया|नए|और|दूसरी|दूसरा)\s+.{0,30}(?:मत|नहीं)\s+\S+(?:\s+\S+)?$/u,
 ]
-const VERB_BEFORE = /(?<=\b(?:kar ?do|karo|karna|do|dena|dikhao|batao|dikha do|bata do|kijiye|please)) (?=(?:abhi )?(?:order (?:ko )?(?:abhi )?(?:place |confirm )?|place |confirm )(?:mat|nahi|nahin|na) )/g
+const VERB_BEFORE = /(?<=\b(?:kar ?do|karo|karna|do|dena|dikhao|batao|dikha do|bata do|kijiye|please)) (?=(?:abhi )?(?:order (?:ko )?(?:abhi )?(?:place |confirm )?|place |confirm )(?:bilkul (?:bhi )?)?(?:mat|nahi|nahin|na) )/g
 
 export type HeldBack = {
   /** The message without the parts that only hold something back. */

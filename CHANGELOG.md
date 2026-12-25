@@ -1,10 +1,64 @@
 # Changelog
 
+## The brand on every page (25 December 2026)
+
+- A bright green, the same hue as `#367f2d`, for what grows, what is done and what has gone through: the twig, ticks, order progress, filters that are on, and "Order placed". Pink stays for prices, choices and the button to press.
+- The lamp with its twig appears on empty pages, the chat, the review page, the account, credits and developer pages, and a panel at the end of Explore. Every page but the chat ends with the name, set wide, and a quote checked against the book it comes from.
+- Genie's dishes are cards, dealt one at a time. Each turns over to show what the menu records, including allergens. Only dishes the server returned get a card, as before.
+- Scrolling: the plate on Explore turns, and lists, photos and the vine arrive once as you reach them. Nothing is hidden while it waits, and nothing runs by itself.
+- Leaves fly from the button when the server has placed an order, and at no other time.
+- Add opens into − 1 + in one pill that keeps its size, so nothing beside it moves, and closes the same way. Where the button stays, a tick is drawn in it.
+- Small touches: a ring leaves whatever is pressed, buttons glow softly under the pointer, a ring runs round the lamp while Genie works, and the lamp's flame leans when something lands in the cart.
+- The opening is fuller: a ring of light, leaves along a green twig, and a line under the name.
+- With reduced motion switched on, all of this is still there and none of it moves.
+- "Where is my order?" is answered with the order's real status when the model also tried to change the cart. The change is still blocked; before, the reply spoke about the cart instead.
+- The name of each new step in the chat no longer flashes as a solid bar for a moment while it fades in.
+- The account page asks the server for the profile each time it opens, and saving sends only what was changed. An allergy Genie had just saved could be missing there, and pressing Save would have removed it.
+- Genie is given order times as an Indian clock shows them. It had mixed a UTC time with an Indian one and could name a delivery time an hour too early.
+- The cart no longer offers "Create a link" for a moment to someone who already has a group order open.
+- New browser tests cover the leaves, the cards, the scrolling and the foot of the page, and a server test covers the order question. No API or database change.
+
+## New logo, opening and live chat steps (25 December 2026)
+
+- New logo: a genie's lamp whose flame is a leaf, with the name beside it and leaves for the dots on both i's. It is drawn once in `src/web/index.html` and used by the header, the chat, the Genie tab and the browser tab icon.
+- An opening of about 2.5 seconds: the lamp lights, a twig grows along the name, and the logo moves into its place in the header. It plays once per tab, only on the front page, ends on any key or press, and becomes a short fade for people who ask for less motion (`src/web/js/intro.js`).
+- While Genie works, the chat lists each finished step with what it found, and names the step it is on: thinking, looking through restaurants, collecting the dishes that fit, checking the cart and total. Every line follows a real event from the server. The seconds show from the third one.
+- The cart card in the chat now waits for the reply instead of appearing halfway through.
+- New browser tests cover the opening and the live steps.
+
+## Chat walkthrough fixes (25 December 2026)
+
+Found by using Genie as a customer in a browser and replaying a real failed chat, also with the real Sarvam model. No API, database schema or MCP tool change.
+
+- **"300 rupay ke andar" was not read as a limit**, nor were "rupaye", "rupya", "300 se zyada nahi" and Hindi ("300 रुपये के अंदर", "३००"). Food above that budget could be added without asking.
+- **"Order place bilkul mat karna" also blocked adding the dish.** It now holds back the order only.
+- **A long approval was not understood**: "₹306 theek hai … ₹122 wala alternative mat lena", "main is amount ko approve karta hoon". It counts only for that exact amount. A question, a doubt or a no to the amount is still not a yes.
+- **"I cancelled it" was shown when nothing was cancelled.** The sentence is removed and corrected. A false "your order has been placed" is now removed too, not only followed by a correction.
+- "Show me the order again" shows the order. It can prepare the summary and nothing else.
+- **"Hot Bhel Puri" found nothing**, because "hot" is the app's spice label and not part of a dish name. Spice words are now left out of a search by dish name.
+- **"₹138 wala add karo … ₹122 wala mat lena" was refused as if nothing had been asked for.** Turning down another dish by its price leaves the request standing.
+- Genie answers only about food ordering, answers Hindi in Devanagari, and says a dish does not fit the customer's diet or allergies instead of "unavailable". "Bhel Puri 4 kar do" counts as Hinglish.
+- A sentence that names an internal tool is taken out of the reply in code.
+- "Order kar do" with food in the cart always shows the bill and the yes button. Sarvam could answer it with "say yes" when nothing was prepared.
+- Dish names written in Hindi letters cannot be checked against the menu, so such a list is replaced with what the menu says.
+- New tests: `tests/db/customer-walkthrough.test.ts` and `tests/db/integration/customer-walkthrough.integration.test.ts`. No existing test was edited.
+
+## New look (25 December 2026)
+
+Frontend only: no API, database, MCP tool, ordering or safety change. Only files in `src/web` changed, no test was edited.
+
+- **One system on every screen**: warm near-black, parchment text, one pink for what to press, what is chosen, and prices. Red only for errors and removing. Tokens are in the new `src/web/styles/tokens.css`.
+- New self-hosted fonts: Young Serif for names, prices and headings, Instrument Sans for the rest.
+- Ruled rows instead of outlined boxes. A filled panel is kept for the bill, the sign-in form and an order in progress.
+- The menu reads like a printed one: name, dotted leader, price. The dish dialog shows the photo beside the options on wide screens.
+- Order tracking keeps its height while the state changes, so the page does not jump.
+
 ## Free hosting plan (25 December 2026)
 
 - `render.yaml` uses Render's free instance instead of a paid one. An outside monitor on `/health` keeps it awake. No app code change.
 - The first deployment stopped with exit code 127: Render read the quoted start command as one program name. The start steps are now in
   `start.sh`.
+- The public site is https://twiggy-genie-p87l.onrender.com.
 
 ## Cart truth and budget approval (25 December 2026)
 

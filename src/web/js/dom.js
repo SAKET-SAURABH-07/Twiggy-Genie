@@ -1,7 +1,7 @@
 // Tiny HTML templating. Every value is escaped unless it was itself built with html`...`,
 // so text from the API (names, chat replies) can never become markup.
 
-import { roll, settle } from './motion.js'
+import { roll, settle, closeUp, openOut } from './motion.js'
 
 class SafeHtml {
   constructor(text) { this.text = text }
@@ -90,6 +90,8 @@ export function patch(element, content) {
   patchChildren(element, template.content)
   const fresh = inserted
   if (showing) settle(within(fresh, '.empty'))
+  // An Add button and its quantity control take turns in one place. Inside something that is itself new, neither is a change.
+  for (const node of showing ? fresh : []) if (node.matches('.stepper')) openOut(node); else if (node.matches('.adder')) closeUp(node)
   return fresh
 }
 /** The elements that match, among these and inside them. */
@@ -172,6 +174,8 @@ export async function busy(button, label, task) {
   const original = button.innerHTML
   // A button that is switched off loses the keyboard; it gets it back if nothing else has taken it.
   const focused = document.activeElement === button
+  // Other words must not make it narrower: what is beside it would jump.
+  button.style.minWidth = `${button.offsetWidth}px`
   button.disabled = true
   button.setAttribute('aria-busy', 'true')
   button.textContent = label
@@ -182,7 +186,30 @@ export async function busy(button, label, task) {
       button.disabled = false
       button.removeAttribute('aria-busy')
       button.innerHTML = original
+      button.style.minWidth = ''
       if (focused && document.activeElement === document.body) button.focus({ preventScroll: true })
+    }
+  }
+}
+
+/** Like `busy`, for an Add button: it keeps its size and its name, and a tick is drawn in it when `task` gives something back. */
+export async function adding(button, task) {
+  const focused = document.activeElement === button
+  button.disabled = true
+  button.dataset.adding = ''
+  let done
+  try {
+    done = await task()
+    return done
+  } finally {
+    delete button.dataset.adding
+    if (button.isConnected) {
+      button.disabled = false
+      if (focused && document.activeElement === document.body) button.focus({ preventScroll: true })
+      if (done) {
+        button.dataset.added = ''
+        setTimeout(() => delete button.dataset.added, 1100)
+      }
     }
   }
 }

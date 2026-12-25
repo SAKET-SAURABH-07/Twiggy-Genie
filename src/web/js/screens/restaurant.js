@@ -1,6 +1,6 @@
 import { backend } from '../api.js'
 import { addDish } from '../cart-actions.js'
-import { cartBill, errorState, foodMark, icons, price, rating, skeletons, stepper, uncheckedNote } from '../components.js'
+import { cartBill, errorState, facts, foodMark, icons, mark, price, rating, skeletons, stepper, uncheckedNote } from '../components.js'
 import { busy, html, onActions, openDialog, patch, within } from '../dom.js'
 import { allergenText, dishParts, openText, optionLabels, plural, rupees, spice } from '../format.js'
 import { settle } from '../motion.js'
@@ -77,12 +77,13 @@ export function restaurant(root, { id }) {
             return html`<li data-key="${g.dish}"><article class="card dish"><div class="dish-text">${foodMark(g.options[0].vegType)}
               <h3>${g.dish}</h3><p class="muted small">${heat(g.options)}${range(g.options)}</p>
               ${added > 0 && html`<span class="in-cart" data-key="${added}">${icons.check}${added} in your cart</span>`}
-              <p class="price"><b class="num">${g.options.length > 1 && 'from '}${rupees(g.options[0].pricePaise)}</b>${g.options.length > 1 && html`<span class="muted small"> · ${plural(g.options.length, 'option')}</span>`}</p></div>
+              <p class="price"><b class="num">${g.options.length > 1 && 'from '}${rupees(g.options[0].pricePaise)}</b>${g.options.length > 1 && html`<span class="muted small">${plural(g.options.length, 'option')}</span>`}</p></div>
               <div class="dish-side">${dishPhoto(g.options[0].name)}<button class="btn secondary" data-action="choose" data-dish="${g.dish}" ${!canOrder && html`disabled`} aria-label="Choose ${g.dish}">Choose</button></div></article></li>`
           })}</ul>`}
         ${menu.hiddenByPreferences > 0 && html`<p class="muted note" data-key="hidden">${plural(menu.hiddenByPreferences, 'dish', 'dishes')} on this menu ${menu.hiddenByPreferences === 1 ? 'is' : 'are'} left out because of your saved preferences or what you told Genie. <a href="#/account">See saved preferences</a></p>`}
+        ${canOrder && groups.length > 0 && html`<a class="ask-here" href="#/genie?ask=${encodeURIComponent(`What’s good at ${r.name}?`)}">${mark()}<span><b>Can’t decide?</b> Ask Genie what’s good at ${r.name}</span>${icons.next}</a>`}
       </div><aside class="side" data-side>${sideCart()}</aside></div>
-      ${count > 0 && html`<a class="cart-bar" href="#/cart"><span><b>${plural(count, 'item')} · ${price(store.cart.totalPaise)}</b><small>${store.cart.restaurant?.name}</small></span><b>View cart${icons.next}</b></a>`}`)
+      ${count > 0 && html`<a class="cart-bar" href="#/cart"><span><b>${plural(count, 'item')}, ${price(store.cart.totalPaise)}</b><small>${store.cart.restaurant?.name}</small></span><b>View cart${icons.next}</b></a>`}`)
     // The menu arrives once. After that only dishes a filter brings back settle in; the others keep still.
     const dishes = within(fresh, '.cards.two > li').slice(0, 12)
     if (dishes.length === 0) return
@@ -97,12 +98,12 @@ export function restaurant(root, { id }) {
     const names = optionLabels(group.options)
     // A missing label proves nothing, so this never says that a dish is safe or suits someone.
     const labels = () => `${allergenText(chosen.allergens)}. For an allergy, ask the restaurant about traces.`
-    const actions = () => html`${stepper(quantity, dish)}<button class="btn grow" data-action="add"><span>Add · ${price(chosen.pricePaise * quantity)}</span></button>`
+    const actions = () => html`${stepper(quantity, dish)}<button class="btn grow" data-action="add"><span>Add<span class="sr"> · </span></span><span>${price(chosen.pricePaise * quantity)}</span></button>`
     const body = () => html`<div class="chooser-photo">${dishPhoto(chosen.name, { small: false })}<button class="icon-btn" data-action="close" aria-label="Close">${icons.close}</button></div><div class="chooser">
       <h2>${foodMark(chosen.vegType)}<span>${dish}</span></h2>
       <p class="muted" id="dish-labels" aria-live="polite" data-labels>${labels()}</p>
       <fieldset class="options" aria-describedby="dish-labels"><legend class="sr">Choose an option</legend>${group.options.map((o, i) => html`<label class="option"><input type="radio" name="option" value="${o.id}" ${o.id === chosen.id && html`checked autofocus`}>
-        <span class="grow"><b>${names[i]}</b><small>${spice(o.spiceLevel)} · about ${o.etaMinutes} min · ★ ${o.rating}</small></span><span class="num">${rupees(o.pricePaise)}</span></label>`)}</fieldset>
+        <span class="grow"><b>${names[i]}</b><small>${facts(spice(o.spiceLevel), `about ${o.etaMinutes} min`, rating(o.rating))}</small></span><span class="num">${rupees(o.pricePaise)}</span></label>`)}</fieldset>
       <div class="chooser-actions">${actions()}</div></div>`
     const refresh = (dialog) => {
       patch(dialog.querySelector('.chooser-actions'), actions())
