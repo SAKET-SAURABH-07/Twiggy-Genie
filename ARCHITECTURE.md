@@ -96,6 +96,19 @@ The reply that shows a prepared order is saved with that order's confirmation id
 yes (`isClearYes`, an allow-list of words), `confirmFromChat` records the approval and places the order. The model is not involved. Anything
 else, such as "yes but make it two", goes to Genie as usual. A changed or expired order leads to a fresh bill, not an order.
 
+### "Yes" to going over a limit
+
+A model cannot be trusted to remember what it asked about. When a change would break the limit said in chat, the server
+undoes it and writes the request down with its own question: dish ids, quantities, prices, total and limit, on that message
+of that customer's conversation (`pending-approval.ts`). Only the next message can answer it, for ten minutes.
+
+A yes (the amount itself, or a plain yes to that one question) is carried out in code. Price and availability are read
+again, a changed total is asked about again, and the cart is read back before anything is called done. The agreed cart, or
+less of it, may then be prepared and ordered, which still needs its own yes. No model call is involved.
+
+For the same reason, every sentence Genie writes about the cart is compared with the cart read back, and a claim it does
+not bear out is taken out (`claims.ts`).
+
 ### Allergies and diets said in chat
 
 `chat-restrictions.ts` reads the customer's own messages by fixed rules, without the model, and `rulesFor` adds what it finds

@@ -36,6 +36,12 @@ const PLAIN_ERRORS = {
   LLM_NOT_CONFIGURED: 'Genie isn’t available right now. You can still browse and order as usual.',
   LLM_RATE_LIMITED: 'Genie is very busy right now. Please try again in a minute.',
   LLM_TIMEOUT: 'Genie took too long to answer. Please try again.',
+  // What the provider says about these is written for whoever runs the app.
+  LLM_UNAVAILABLE: 'Genie couldn’t answer just now. Please try again, or browse and order as usual.',
+  LLM_PROVIDER_ERROR: 'Genie couldn’t answer just now. Please try again, or browse and order as usual.',
+  LLM_STREAM_ERROR: 'Genie couldn’t answer just now. Please try again, or browse and order as usual.',
+  LLM_REQUEST_FAILED: 'Genie isn’t available right now. You can still browse and order as usual.',
+  LLM_PROVIDER_KEY_MISMATCH: 'Genie isn’t available right now. You can still browse and order as usual.',
 }
 const plainError = (error) => PLAIN_ERRORS[error?.code] ?? error?.message ?? 'Genie couldn’t finish that. Please try again.'
 

@@ -611,6 +611,27 @@ test('Genie: a dropped connection still ends with the saved reply', async () => 
   await page.context().close()
 })
 
+test('Genie: what the model provider says about a failure is not shown to the customer', async () => {
+  const page = await openPage(await newUser())
+  await page.goto(`${base}#/genie`)
+  const theirs = 'Sarvam rejected the request: insufficient_quota_error. Add credits in the dashboard.'
+  for (const code of ['LLM_REQUEST_FAILED', 'LLM_PROVIDER_ERROR', 'LLM_UNAVAILABLE', 'LLM_STREAM_ERROR', 'LLM_PROVIDER_KEY_MISMATCH']) {
+    await page.route('**/api/genie/chat*', (route) => route.fulfill({
+      status: 200, headers: { 'content-type': 'text/event-stream' },
+      body: `data: ${JSON.stringify({ type: 'error', error: { code, message: theirs } })}\n\n`,
+    }))
+    const before = await page.locator('.note.warn').count()
+    await page.getByLabel('Message Genie').fill(`hello ${code}`)
+    await page.keyboard.press('Enter')
+    const note = page.locator('.note.warn').nth(before)
+    await note.waitFor({ timeout: 10_000 })
+    assert.match(await note.innerText(), /browse and order as usual/, code)
+    assert.doesNotMatch(await page.locator('body').innerText(), /Sarvam|quota|dashboard/i, code)
+    await page.unroute('**/api/genie/chat*')
+  }
+  await page.context().close()
+})
+
 test('expired sessions, unknown orders and empty states lead somewhere useful', async () => {
   const page = await openPage(await newUser(), 390, 844)
   for (const [address, text] of [
@@ -1099,7 +1120,8 @@ test('redesign: with reduced motion nothing keeps moving and nothing waits to ap
 test('redesign: every card on Explore shows without scrolling to it, and photos that fail become plain tiles', async () => {
   const token = await newUser()
   const page = await openPage(token)
-  await page.waitForTimeout(300)
+  // Waits for the list to arrive and settle, without scrolling. A card that only shows on scrolling never would.
+  await page.waitForFunction(() => { const list = [...document.querySelectorAll('.cards > li')]; return list.length >= 6 && list.every((el) => getComputedStyle(el).opacity === '1') })
   const cards = await page.evaluate(() => [...document.querySelectorAll('.cards > li')].map((el) => el.checkVisibility({ opacityProperty: true }) && getComputedStyle(el).opacity === '1'))
   assert.ok(cards.length >= 6 && cards.every(Boolean))
   await page.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += 300) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 40)) } })

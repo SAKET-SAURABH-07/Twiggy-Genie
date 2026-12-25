@@ -7,7 +7,10 @@ services:
   - type: web
     name: twiggy-genie
     runtime: docker
-    plan: free
+    # A paid instance does not sleep, so the first call of an automated test is not lost to a cold start.
+    plan: 0.5c-512mb
+    # Near India and the database. Render cannot change the region of a service once it exists.
+    region: singapore
     # Migrations and the catalogue seed are safe to repeat, so every start brings the database up to date.
     dockerCommand: sh -c "node dist/db/migrate.js && node dist/db/seed-cli.js && exec node dist/server/index.js"
     # /health, not /health/ready: asking the database every few seconds would keep a free Neon database

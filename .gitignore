@@ -6,7 +6,13 @@ dist/
 
 # Exported assistant chats
 freebuff-chat-*.md
+session-*.md
+
+# Internal notes, and the organisers' brief
+HANDOFF.md
+PROBLEM STATEMENT/
 
 # Dataset archive and duplicate CSV exports
 twiggy_genie_v1.zip
 data/source/twiggy_genie_v1/*.csv
+.neon
