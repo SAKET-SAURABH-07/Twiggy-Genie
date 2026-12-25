@@ -1,2 +1,4 @@
-Mukta (Ek Type) and Tiro Devanagari Hindi (Tiro Typeworks) are licensed under the
-SIL Open Font License, Version 1.1: https://openfontlicense.org
+Anek Latin: Copyright 2021 The Anek Project Authors (https://github.com/EkType/Anek)
+Rozha One: Copyright 2014 Indian Type Foundry (info@indiantypefoundry.com)
+Both are licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org
+The files here are subsets with only the characters this app needs.

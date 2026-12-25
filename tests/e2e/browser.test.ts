@@ -261,18 +261,27 @@ test('Genie: chat prepares an order, the customer confirms it, and the chat know
   await page.goto(`${base}#/genie`)
   await page.getByLabel('Message Genie').fill('order one biryani')
   await page.keyboard.press('Enter')
-  await page.getByText('Prepared your order for review').waitFor()
+  await page.getByText('Prepared your order for review').first().waitFor()
   await page.getByText('Your biryani is ready to review.').first().waitFor()
-  // The cart panel beside the chat and the tool trace show the same facts.
+  // The cart panel beside the chat and the steps behind the reply show the same facts, in the customer's words.
   assert.match(await page.getByLabel('Your cart').innerText(), /Biryani/)
-  await page.getByText('3 tool calls').click()
-  assert.match(await page.locator('.trace ol').innerText(), /search_restaurants.*dishQuery: biryani[\s\S]*preview_order/)
+  await page.getByText('How Genie got here: 3 steps').click()
+  assert.match(await page.locator('.trace ol').innerText(), /Looked through restaurants\s+Biryani, open now, in Hyderabad · \d+ places?[\s\S]*Added to your cart[\s\S]*Prepared your order for review/)
+  assert.doesNotMatch(await page.locator('main').innerText(), /search_restaurants|add_to_cart|preview_order|dishQuery|confirmationId|tool call/i)
   await page.getByRole('link', { name: 'Review first' }).click()
   await page.getByRole('button', { name: /^Confirm order/ }).click()
   await page.locator('.timeline').waitFor()
   await page.goto(`${base}#/genie`)
   await page.locator('.earlier a').first().click()
   await page.locator('.track-card').waitFor()
+  // The exact calls are for developers, who switch them on.
+  assert.equal(await page.getByText('3 tool calls').count(), 0)
+  const chat = page.url()
+  await page.goto(`${base}#/developer`)
+  await page.getByRole('switch', { name: /exact tool names/ }).check()
+  await page.goto(chat)
+  await page.getByText('3 tool calls').click()
+  assert.match(await page.locator('.trace ol').innerText(), /search_restaurants.*dishQuery: biryani[\s\S]*add_to_cart[\s\S]*preview_order/)
   await page.context().close()
 })
 
@@ -542,11 +551,13 @@ test('no screen scrolls sideways from 320 to 1920 pixels, and every control has 
   const token = await newUser()
   await fillCart(token, 1)
   const page = await openPage(token)
-  for (const width of [320, 390, 768, 1024, 1920]) {
+  for (const width of [320, 375, 390, 430, 768, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 800 })
-    for (const address of ['#/explore', '#/restaurant/R058', '#/cart', '#/review', '#/genie', '#/orders', '#/account', '#/developer']) {
+    for (const address of ['#/explore', '#/restaurant/R058', '#/cart', '#/review', '#/genie', '#/orders', '#/account', '#/developer', '#/credits']) {
       await page.goto(base + address)
       await page.waitForTimeout(150)
+      // Measure the finished page, not its placeholders.
+      await page.waitForFunction(() => document.querySelector('main h1') && !document.querySelector('main .skeleton'))
       const found = await page.evaluate(() => ({
         overflow: document.documentElement.scrollWidth - innerWidth,
         unnamed: [...document.querySelectorAll('button, a, input, select, textarea')].filter((el) => {
@@ -554,8 +565,16 @@ test('no screen scrolls sideways from 320 to 1920 pixels, and every control has 
           return !(el.textContent?.trim() || el.getAttribute('aria-label') || input.labels?.length)
         }).length,
         headings: document.querySelectorAll('h1').length,
+        // A label that does not fit its own control, or a control past the edge of a page that does not scroll there.
+        clipped: [...document.querySelectorAll('a, button')].filter((el) => {
+          const box = el.getBoundingClientRect()
+          if (!box.width || el.closest('.sr, .skip')) return false
+          let scroller = el.parentElement
+          while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowX)) scroller = scroller.parentElement
+          return el.scrollWidth > el.clientWidth + 2 && getComputedStyle(el).display !== 'inline' || (!scroller && (box.left < -1 || box.right > innerWidth + 1))
+        }).map((el) => el.textContent?.trim()),
       }))
-      assert.deepEqual(found, { overflow: 0, unnamed: 0, headings: 1 }, `${address} at ${width}px`)
+      assert.deepEqual(found, { overflow: 0, unnamed: 0, headings: 1, clipped: [] }, `${address} at ${width}px`)
     }
   }
   await page.context().close()
@@ -834,6 +853,262 @@ test('QA-06: reaching the Explore search box with the keyboard shows a clear foc
     assert.ok(Math.max(...await ring()) >= 3, 'a ring at least 3px wide')
     await page.context().close()
   }
+})
+
+/** The redesigned interface: what must hold beyond the journeys above. */
+
+test('redesign: the four sections are reachable on a computer and a phone, and the current one is marked', async () => {
+  const token = await newUser()
+  for (const [width, bar] of [[1360, '.tabs'], [390, '.tabbar']] as const) {
+    const page = await openPage(token, width, 844)
+    const links = page.locator(`${bar} a`)
+    assert.deepEqual((await links.allInnerTexts()).map((t) => t.trim().replace(/\s+\d+$/, '')), ['Explore', 'Genie', 'Cart', bar === '.tabs' ? 'My Orders' : 'Orders'])
+    for (const [i, address] of [[1, '#/genie'], [2, '#/cart'], [3, '#/orders'], [0, '#/explore']] as const) {
+      await links.nth(i).click()
+      await page.waitForFunction((hash) => location.hash === hash && document.querySelector('main h1'), address)
+      await page.locator(`${bar} a[href="${address}"][aria-current="page"]`).waitFor()
+      assert.equal(await page.locator(`${bar} [aria-current]`).count(), 1)
+      assert.equal(await links.nth(i).getAttribute('aria-current'), 'page')
+    }
+    await page.context().close()
+  }
+})
+
+test('redesign: quantity buttons keep the keyboard, follow the saved cart, and say when a change failed', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const page = await openPage(token)
+  await page.goto(`${base}#/cart`)
+  const more = page.getByRole('button', { name: /^One more/ })
+  const shown = async (n: number) => {
+    await page.waitForFunction((want) => document.querySelector('.stepper')?.textContent?.replace(/\D/g, '') === String(want), n)
+    const cart = await api('/api/cart', token)
+    assert.equal(cart.items[0].quantity, n)
+    assert.equal(shownRupees(await page.locator('.bill-total b, .bill-total .num').first().innerText()) * 100, cart.totalPaise)
+  }
+  await more.focus()
+  for (const n of [2, 3]) { await page.keyboard.press('Enter'); await shown(n) }
+  assert.equal(await more.evaluate((el) => el === document.activeElement), true, 'focus stays on the button that was pressed')
+  await page.route('**/api/cart/items/*', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'UNAVAILABLE', message: 'Service unavailable' } }) }))
+  await more.click()
+  await page.locator('#toast.show').waitFor()
+  await shown(3)
+  await page.unroute('**/api/cart/items/*')
+  await more.click()
+  await shown(4)
+  await page.getByRole('button', { name: /^Remove/ }).first().click()
+  await page.locator('.empty').waitFor()
+  assert.equal((await api('/api/cart', token)).items.length, 0)
+  await page.context().close()
+})
+
+test('redesign: Genie over several turns, with dishes added, changed and removed from its cards', async () => {
+  const token = await newUser()
+  const page = await openPage(token, 390, 844)
+  const say = async (text: string) => { await page.getByLabel('Message Genie').fill(text); await page.getByRole('button', { name: 'Send' }).click() }
+  let offered: any[] = []
+  script = ({ outputs }) => {
+    if (outputs.length === 0) return { tools: [{ name: 'get_menu', args: { restaurantId: 'R058' } }] }
+    offered = [...new Map<string, any>(outputs[0].items.map((d: any) => [d.name.split(' (')[0], d])).values()].slice(0, 2)
+    return { text: offered.map((d, i) => `${i + 1}. **${d.name}** at ${outputs[0].restaurant.name}: ₹${Number(d.price)}, about ${d.etaMinutes} min`).join('\n') }
+  }
+  await page.goto(`${base}#/genie`)
+  await say('What do they have?')
+  await page.locator('.suggestion').nth(1).waitFor()
+  assert.equal(await page.locator('.suggestion').count(), 2)
+  const held = async () => Object.fromEntries((await api('/api/cart', token)).items.map((i: any) => [i.dishId, i.quantity]))
+  for (const n of [0, 1]) {
+    await page.locator('.suggestion').nth(n).getByRole('button', { name: /^Add / }).click()
+    await page.locator('.suggestion').nth(n).locator('.stepper').waitFor()
+  }
+  assert.deepEqual(await held(), { [offered[0].id]: 1, [offered[1].id]: 1 })
+  await page.locator('.suggestion').nth(1).getByRole('button', { name: /^One more/ }).click()
+  await page.locator('.suggestion').nth(1).locator('.stepper', { hasText: '2' }).waitFor()
+  await page.locator('.suggestion').nth(0).getByRole('button', { name: /^(One less|Remove)/ }).click()
+  await page.locator('.suggestion').nth(0).getByRole('button', { name: /^Add / }).waitFor()
+  assert.deepEqual(await held(), { [offered[1].id]: 2 })
+  // A question back, then an answer in words: the earlier turns stay, and their cards make way for the new reply.
+  script = () => ({ text: 'How spicy would you like it?' })
+  await say('something else')
+  await page.getByText('How spicy would you like it?').last().waitFor()
+  assert.equal(await page.locator('.suggestion').count(), 2)
+  assert.equal(await page.getByLabel('Message Genie').getAttribute('placeholder'), 'Reply to Genie')
+  // Only the server's own fixed questions get Yes and No buttons.
+  assert.equal(await page.locator('.quick').count(), 0)
+  script = ({ outputs }) => outputs.length === 0 ? { tools: [{ name: 'view_cart' }] }
+    : outputs.length === 1 ? { tools: [{ name: 'update_cart_item', args: { dishId: outputs[0].items[0].dishId, quantity: 0 } }] } : { text: 'I took it out.' }
+  await say('Mild. And empty my cart')
+  await page.getByText('I took it out.').last().waitFor()
+  assert.deepEqual(await held(), {})
+  assert.equal(await page.locator('.mine').count(), 3)
+  await page.locator('.cart-strip').waitFor({ state: 'detached' })
+  await page.context().close()
+})
+
+test('redesign: a suggestion opened from Explore waits in the box until the customer sends it', async () => {
+  const token = await newUser()
+  let asked = 0
+  script = () => { asked++; return { text: 'Sure.' } }
+  const page = await openPage(token)
+  const link = page.locator('.hero a[href*="ask="]').first()
+  const words = (await link.innerText()).trim()
+  await link.click()
+  await page.waitForFunction((text) => document.querySelector('textarea')?.value === text, words)
+  await page.waitForTimeout(400)
+  assert.equal(asked, 0)
+  await page.getByRole('button', { name: 'Send' }).click()
+  await page.getByText('Sure.').last().waitFor()
+  assert.equal(await page.locator('.mine').innerText(), words)
+  assert.equal(asked, 1)
+  await page.context().close()
+})
+
+test('redesign: the dish dialog fits every screen, keeps the keyboard inside, and gives it back', async () => {
+  const token = await newUser()
+  const page = await openPage(token)
+  await page.goto(`${base}#/restaurant/R058`)
+  for (const [width, height] of [[320, 568], [375, 667], [430, 932], [768, 1024], [1440, 900], [1920, 1080]] as const) {
+    await page.setViewportSize({ width, height })
+    const opener = page.getByRole('button', { name: /^Choose / }).first()
+    await opener.focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.locator('dialog[open]')
+    await dialog.waitFor()
+    await page.waitForTimeout(350)
+    const box = (await dialog.boundingBox())!
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width + 0.5 && box.y + box.height <= height + 0.5, `fits ${width}x${height}: ${JSON.stringify(box)}`)
+    const add = (await dialog.getByRole('button', { name: /^Add ·/ }).boundingBox())!
+    assert.ok(add.y + add.height <= height && add.height >= 44, `Add is on screen at ${width}`)
+    for (let i = 0; i < 14; i++) {
+      await page.keyboard.press('Tab')
+      assert.equal(await page.evaluate(() => document.activeElement === document.body || Boolean(document.activeElement?.closest('dialog'))), true)
+    }
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+    assert.equal(await opener.evaluate((el) => el === document.activeElement), true)
+  }
+  await page.context().close()
+})
+
+test('redesign: with reduced motion nothing keeps moving and nothing waits to appear', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const page = await openPage(token)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  for (const address of ['#/explore', '#/restaurant/R058', '#/cart', '#/review', '#/genie', '#/orders']) {
+    await page.goto(base + address)
+    await page.reload()
+    await page.locator('main h1').first().waitFor()
+    await page.waitForTimeout(250)
+    const found = await page.evaluate(() => ({
+      moving: document.getAnimations().filter((a) => a.playState === 'running' && a.timeline === document.timeline).map((a) => (a as CSSAnimation).animationName),
+      hidden: [...document.querySelectorAll('main [data-reveal]')].filter((el) => getComputedStyle(el).opacity !== '1').length,
+    }))
+    assert.deepEqual(found, { moving: [], hidden: 0 }, address)
+  }
+  await page.context().close()
+})
+
+test('redesign: scrolling to the end of Explore reveals every card, and photos that fail become plain tiles', async () => {
+  const token = await newUser()
+  const page = await openPage(token)
+  await page.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += 300) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 40)) } })
+  await page.waitForFunction(() => [...document.querySelectorAll('main [data-reveal]')].every((el) => getComputedStyle(el).opacity === '1'))
+  const broken = () => page.evaluate(() => [...document.images].filter((i) => i.complete && i.naturalWidth === 0).length)
+  assert.equal(await broken(), 0)
+  await page.route('**/photos/**', (route) => route.abort())
+  await page.goto(`${base}#/restaurant/R058`)
+  await page.reload()
+  await page.locator('.dish .tile').first().waitFor()
+  assert.equal(await broken(), 0)
+  await page.context().close()
+})
+
+test('redesign: Explore, a menu, the cart and My Orders each recover from a failed request', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const page = await openPage(token)
+  const down = JSON.stringify({ error: { code: 'UNAVAILABLE', message: 'Service unavailable' } })
+  for (const [address, request, good] of [
+    ['#/explore', /\/api\/restaurants\?/, '.cards .card'], ['#/restaurant/R058', /\/api\/restaurants\/R058/, '.dish'],
+    ['#/cart', /\/api\/cart$/, '.bill'], ['#/orders', /\/api\/orders$/, '.empty:not([role=alert]), .order-row'],
+  ] as const) {
+    await page.goto(`${base}#/account`)
+    await page.route(request, (route) => route.fulfill({ status: 503, contentType: 'application/json', body: down }))
+    await page.goto(base + address)
+    await page.reload()
+    const retry = page.getByRole('button', { name: 'Try again' })
+    await retry.waitFor().catch(() => assert.fail(`no way to try again on ${address}`))
+    await page.unroute(request)
+    await retry.click()
+    await page.locator(good).first().waitFor()
+    assert.equal(await retry.count(), 0, address)
+  }
+  await page.context().close()
+})
+
+test('redesign: customer screens never show tool, model or developer wording', async () => {
+  const token = await newUser()
+  script = orderByChat
+  const page = await openPage(token)
+  await page.goto(`${base}#/genie`)
+  await page.getByLabel('Message Genie').fill('order one biryani')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'Yes, place it' }).waitFor()
+  await page.getByText(/How Genie got here/).click()
+  const chat = new URL(page.url()).hash
+  for (const address of [chat, '#/explore', '#/restaurant/R058', '#/cart', '#/review', '#/orders', '#/account', '#/credits']) {
+    await page.goto(base + address)
+    await page.locator('main h1').first().waitFor({ state: 'attached' })
+    await page.waitForTimeout(200)
+    assert.doesNotMatch(await page.locator('body').innerText(), /\b(MCP|sarvam|groq|LLM|GPT|claude|bearer|api key|tool call|scenario|eval suite|undefined|NaN|null)\b|search_restaurants|add_to_cart|preview_order|\[object/i, address)
+  }
+  await page.context().close()
+})
+
+test('redesign: tracking shows only the steps the server recorded, and fills the table only on delivery', async () => {
+  const token = await newUser()
+  const { restaurants } = await api('/api/restaurants?city=Hyderabad&openNow=true&limit=1', token)
+  await api('/api/cart/items', token, 'POST', { restaurantId: restaurants[0].id, dishId: restaurants[0].matchingDishes[0].id, quantity: 1 })
+  const preview = await api('/api/orders/preview', token, 'POST')
+  await api(`/api/orders/confirmations/${preview.confirmationId}/approve`, token, 'POST', { kind: 'NORMAL', snapshotHash: preview.snapshotHash })
+  const { order } = await api('/api/orders', token, 'POST', { confirmationId: preview.confirmationId })
+  const page = await openPage(token, 390, 844)
+  await page.goto(`${base}#/orders/${order.id}`)
+  let bowls = 0
+  for (const [i, status] of ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'].entries()) {
+    if (i > 0) await simulateAdvanceOrder(connection.db, order.id)
+    await page.waitForFunction((n) => document.querySelectorAll('.timeline time').length === n, i + 1)
+    assert.equal((await api(`/api/orders/${order.id}`, token)).order.status, status)
+    assert.equal(await page.locator('.timeline li.next').count(), 4 - i)
+    // On a phone the picture sits beside the text: it must never cover a step or its time.
+    assert.equal(await page.evaluate(() => {
+      const picture = Math.max(...[...document.querySelectorAll('.track-hero .thali, .track-hero .bowl')].map((el) => el.getBoundingClientRect().bottom))
+      return document.querySelector('.timeline')!.getBoundingClientRect().top >= picture - 1
+    }), true, `the picture is clear of the steps at ${status}`)
+    const served = await page.locator('.thali .served').count()
+    assert.ok(served > bowls && (served === 7) === (status === 'DELIVERED'), `${served} bowls at ${status}`)
+    bowls = served
+  }
+  await page.context().close()
+})
+
+test('redesign: a menu has a heading while it loads, and placeholders cannot be mistaken for buttons', async () => {
+  const token = await newUser()
+  const page = await openPage(token)
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route(/\/api\/restaurants/, async (route) => { await held; await route.continue() })
+  await page.reload()
+  await page.locator('main .skeleton').first().waitFor()
+  assert.equal(await page.locator('.craving, a.card').count(), 0)
+  await page.goto(`${base}#/restaurant/R058`)
+  await page.locator('.screen-restaurant .skeleton').first().waitFor()
+  assert.equal(await page.locator('main h1').count(), 1)
+  release()
+  await page.locator('.dish').first().waitFor()
+  assert.equal(await page.locator('main h1').count(), 1)
+  await page.context().close()
 })
 
 test('nothing above logged a browser error or broke the content security policy', () => {

@@ -1,10 +1,12 @@
 // The only place an order can be placed. Genie and MCP clients prepare; the customer confirms here.
 import { backend } from '../api.js'
-import { emptyState, errorState, previewBill } from '../components.js'
-import { busy, html, onActions, paint, toast } from '../dom.js'
+import { checkoutSteps, emptyState, errorState, icons, previewBill } from '../components.js'
+import { busy, html, onActions, patch, toast } from '../dom.js'
 import { refreshCart, tabMemory } from '../store.js'
 import { rupees } from '../format.js'
 
+/** How long the server holds a price, for the bar only. Whether it has run out is always read from the order itself. */
+const HOLD_SECONDS = 600
 const EXPLAIN = {
   CART_CHANGED: 'Your cart changed after this price was locked.',
   SNAPSHOT_MISMATCH: 'A price or detail changed since this was prepared.',
@@ -26,24 +28,27 @@ export function review(root, { id }) {
   }
 
   function draw() {
-    if (error) return paint(root, html`<div class="page narrow"><h1>Review your order</h1>${errorState(error)}</div>`)
-    if (!order) return paint(root, html`<div class="page narrow"><h1>Review your order</h1><div class="skeleton tall"></div></div>`)
+    if (error) return patch(root, html`<div class="page narrow"><h1>Review your order</h1>${errorState(error)}</div>`)
+    if (!order) return patch(root, html`<div class="page narrow"><h1>Review your order</h1><div class="skeleton tall"></div></div>`)
     if (order.state === 'EXPIRED' || order.problem || secondsLeft() === 0) {
-      return paint(root, html`<div class="page narrow"><h1>Review your order</h1>
+      return patch(root, html`<div class="page narrow"><h1>Review your order</h1>
         ${emptyState('This needs a fresh look', `${order.problem ?? EXPLAIN.CONFIRMATION_EXPIRED} Nothing has been ordered.`,
           html`<button class="btn" data-action="fresh">Check again with today’s prices</button><a class="btn secondary" href="#/cart">Back to cart</a>`)}</div>`)
     }
     const { restaurant, delivery_address: address, delivery_city: city } = order.snapshot
-    paint(root, html`<div class="page narrow"><a class="crumb" href="#/cart">Back to cart</a>
-      <h1>Review your order</h1><p class="muted">Nothing is ordered until you confirm.</p>
+    patch(root, html`<div class="page narrow"><a class="crumb" href="#/cart">${icons.back}Back to cart</a>
+      ${checkoutSteps(1)}<h1>Review your order</h1><p class="muted">Nothing is ordered until you confirm.</p>
       ${previewBill(order, restaurant.name, `About ${restaurant.eta_minutes} min: ${restaurant.prep_minutes} to cook, ${restaurant.travel_minutes} to reach you`, html`
         <div class="bill-row"><span><small>Delivering to</small>${address}, ${city}</span></div>
         ${note && html`<div class="bill-row"><span><small>Note</small>${note}</span></div>`}
         ${order.highValue && html`<label class="large-order"><input type="checkbox" data-large ${accepted && html`checked`}><span>This is a large order. I’m happy to confirm a total above ₹2,000.</span></label>`}
-        <button class="btn wide big" data-action="confirm" ${order.highValue && !accepted && html`disabled`}>Confirm order · ${rupees(order.totalPaise)}</button>
-        <p class="bill-note centre" data-hold>${holdText()}</p>`)}
+        <div class="hold"><p class="bill-note num" data-hold>${holdText()}</p><div class="hold-bar" aria-hidden="true"><i data-hold-bar></i></div></div>
+        <div class="pay"><button class="btn wide big" data-action="confirm" ${order.highValue && !accepted && html`disabled`}>Confirm order · ${rupees(order.totalPaise)}</button></div>`)}
       <p class="muted centre">You can cancel until the kitchen starts cooking.</p></div>`)
+    drawHold()
   }
+
+  const drawHold = () => { root.querySelector('[data-hold-bar]').style.scale = `${Math.min(1, secondsLeft() / HOLD_SECONDS)} 1` }
 
   async function load() {
     error = null
@@ -66,6 +71,7 @@ export function review(root, { id }) {
     const hold = root.querySelector('[data-hold]')
     if (!hold) return
     hold.textContent = holdText()
+    drawHold()
     if (secondsLeft() === 0) { clearInterval(timer); draw() }
   }
   const finished = async (orderId) => {

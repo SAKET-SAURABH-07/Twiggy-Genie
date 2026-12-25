@@ -1,5 +1,21 @@
 # Changelog
 
+## New interface (25 December 2026)
+
+Only `src/web` and its tests changed: no API, database, MCP or safety rule.
+
+### Changed
+- **Every customer screen was redesigned**: sign-in and sign-up, Explore, menus, the dish dialog, cart, review, tracking, My Orders, Genie, account and group orders, with one set of colours, type and controls.
+- **Genie explains itself in plain words** ("Looked through restaurants"). Exact tool names and arguments are off by default; switch them on under Developer access.
+- Dishes Genie suggests can be added, increased and removed on their cards.
+- Tracking fills the table as the server records each step. Nothing is shown ahead of it.
+- Screens update in place, so photos do not reload and the keyboard keeps its position.
+- Photos for 18 more dishes, small versions for lists, and a "Photo credits" page.
+- Motion stops for people who ask their device for less of it.
+
+### Fixed
+- The message naming dishes left out of "Order again" could be hidden by the page change that followed it.
+
 ## Safety and reliability pass (23 and 24 December 2026)
 
 ### Added

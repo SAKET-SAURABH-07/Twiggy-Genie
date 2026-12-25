@@ -35,7 +35,7 @@ Restaurants keep the opening hours in the dataset. **Between 2 AM and 10 AM Indi
 | Area | What you get |
 | --- | --- |
 | **Explore** | Search and filters, menus with only food that fits you, a plain statement of what was hidden, ideas for this time of day and weather, and your usual |
-| **Genie Chat** | Streaming replies with a readable list of every tool call, a live cart beside the chat, "yes" to order, English / Hinglish / Hindi, voice in and out |
+| **Genie Chat** | Streaming replies with every step in plain words (exact tool names and arguments: Developer access, "Show exact tool names"), a live cart beside the chat, "yes" to order, English / Hinglish / Hindi, voice in and out |
 | **Cart** | Quantities, delivery note, one-restaurant rule, live revalidation, a link for friends to add their dishes |
 | **My Orders** | Live status, cancellation while allowed, order again |
 | **MCP server** | `/mcp`, Streamable HTTP, 13 typed tools, any MCP client |
@@ -271,7 +271,7 @@ Findings and fixes are listed in [CHANGELOG.md](CHANGELOG.md).
 - **Progress is simulated.** There is no real restaurant, courier or payment, and the interface says so.
 - Rate limits and live events live in memory: they reset on restart and need one server. Each customer can send Genie 20 messages a minute, but there is no overall cap on cost, so set a spending limit with the provider.
 - `npm audit` lists one low-severity notice for `hono`, in its AWS Lambda adapter, which this project does not use.
-- Dish photos are illustrative stock photos; dishes without a fair match show a plain tile.
+- Dish photos are illustrative, from Unsplash and Wikimedia Commons (credited in the app and in `src/web/photos/CREDITS.txt`). A photo that cannot load becomes a plain tile.
 - **Voice** uses Sarvam speech, or the browser's own when there is no Sarvam key. It was tested live with a recorded voice, not with a person at a microphone.
 - **Weather** comes from Open-Meteo. Its free quota was used up on the test machine, so only a sample response was tested. When it fails, ideas use the time of day.
 - **Group orders** follow the host's diet and allergens. A friend's own allergies are not known, so the friend's page lists the allergens of every dish.

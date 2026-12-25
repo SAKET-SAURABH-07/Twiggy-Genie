@@ -119,3 +119,11 @@ export async function changeQuantity(dishId, quantity) {
     return null
   }
 }
+
+/** A press on − or + for a dish that is in the cart. The buttons rest until the server has answered; the caller redraws. */
+export async function stepQuantity(button, change) {
+  const item = store.cart?.items.find((i) => i.dishId === button.dataset.id)
+  if (!item || item.quantity + change > 50) return
+  button.closest('.stepper').querySelectorAll('button').forEach((b) => { b.disabled = true })
+  await changeQuantity(item.dishId, item.quantity + change)
+}

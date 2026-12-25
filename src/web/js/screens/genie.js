@@ -1,10 +1,12 @@
 import { backend } from '../api.js'
-import { addDish } from '../cart-actions.js'
-import { cartBill, foodMark, icons, previewBill } from '../components.js'
-import { busy, html, onActions, paint, toast } from '../dom.js'
-import { DIET_SHORT, dishParts, hourInIndia, orderNumber, plural, rupees, spice, STATUS, time, when } from '../format.js'
+import { addDish, stepQuantity } from '../cart-actions.js'
+import { cartBill, flame, foodMark, icons, orderBars, previewBill, stepper, thali } from '../components.js'
+import { busy, html, onActions, paint, patch, toast } from '../dom.js'
+import { DIET_SHORT, dishParts, orderNumber, plural, rupees, spice, STATUS, time, when } from '../format.js'
 import { offeredDishes } from '../genie-options.js'
 import { streamTurn } from '../genie-stream.js'
+import { starters } from '../ideas.js'
+import { calm } from '../motion.js'
 import { dishPhoto } from '../photos.js'
 import { onOrderUpdate, onReconnect } from '../live.js'
 import { listen, speak, stopSpeaking, voiceSupport } from '../voice.js'
@@ -37,13 +39,30 @@ const PLAIN_ERRORS = {
 }
 const plainError = (error) => PLAIN_ERRORS[error?.code] ?? error?.message ?? 'Genie couldn’t finish that. Please try again.'
 
-function starters(ideas) {
-  const hour = hourInIndia()
-  const meal = hour < 11 ? 'A light South Indian breakfast' : hour < 16 ? 'A filling lunch under ₹300' : hour < 19 ? 'An evening snack, something chatpata' : 'Dinner for two, nothing too spicy'
-  const first = ideas?.usual?.dishes.length ? `My usual from ${ideas.usual.restaurant.name}` : null
-  const rain = ideas?.now.basis === 'time_and_weather' && ideas.now.weather.kind === 'rain' ? 'It’s raining. Something hot and crisp please' : null
-  return [first, rain ?? meal, 'Something spicy that arrives within 30 minutes', 'Kuch teekha khana hai, 300 ke andar'].filter(Boolean).slice(0, 4)
+/** The questions Genie asks in fixed words that a plain yes or no answers. The buttons send exactly that word. */
+const YES_OR_NO = new Set(['Asked whether to save this to the profile', 'Asked whether to avoid this', 'Asked whether to end a restriction'])
+
+/** What one step was about, in the customer's words. Built from the request and its result, never from an error code. */
+function describe({ name, arguments: args = {}, ok, summary = '' }) {
+  if (!ok) return 'That didn’t go through.'
+  if (name === 'search_restaurants') {
+    const found = /Found (\d+)/.exec(summary)?.[1]
+    const wanted = [
+      args.dishQuery ?? args.query ?? args.cuisine, args.maxDishPrice && `under ${rupees(args.maxDishPrice * 100)}`, args.maxEtaMinutes && `within ${args.maxEtaMinutes} min`,
+      args.minRating && `rated ${args.minRating} or more`, args.openNow && 'open now', args.city && `in ${args.city}`,
+    ].filter(Boolean).join(', ')
+    return [wanted.replace(/^./, (c) => c.toUpperCase()), found && plural(Number(found), 'place')].filter(Boolean).join(' · ')
+  }
+  if (name === 'get_menu') {
+    const [, count, place] = /Loaded (\d+) .* from (.+)$/.exec(summary) ?? []
+    return place ? `${place} · ${plural(Number(count), 'dish', 'dishes')}` : ''
+  }
+  const items = /^(\d+) item\(s\)(?:, total (₹[\d.,]+))?/.exec(summary)
+  if (items) return [plural(Number(items[1]), 'dish', 'dishes'), items[2] && `total ${items[2]}`].filter(Boolean).join(', ')
+  return /total (₹[\d.,]+)/.exec(summary)?.[1] ?? ''
 }
+/** Set under Developer access. Customers never see tool names or arguments. */
+const showsToolNames = () => { try { return localStorage.getItem('twiggy.toolnames') === 'on' } catch { return false } }
 
 /** Bold, bullets and paragraphs only. Everything goes through html`...`, so it is always escaped. */
 function richText(text) {
@@ -74,25 +93,29 @@ function dishesInReply(turn) {
   return offeredDishes(turn.text, returned).filter((dish) => dish.open)
 }
 
-export function genie(root, { id }) {
+export function genie(root, { id, query }) {
   let conversationId = id
   let conversations = []
   let turns = []
   let sending = false
   let loadError = null
+  let loading = Boolean(id)
   let controller = null
   let listening = null
   let ideas = null
   let speakReplies = tabMemory.get('speak') === 'on'
 
-  paint(root, html`<div class="genie">
+  const REST = 'What do you feel like?'
+
+  paint(root, html`<div class="genie night">
     <aside class="history" aria-label="Conversations"></aside>
-    <section class="chat"><h1 class="sr">Genie Chat</h1><div class="log" role="log" aria-live="off"></div><p class="sr" role="status" data-announce></p>
-      <form class="composer" data-submit="send"><textarea name="message" rows="1" maxlength="2000" aria-label="Message Genie" placeholder="What do you feel like?"></textarea>
-        <button type="button" class="mic" data-action="mic" aria-label="Speak your request" aria-pressed="false" hidden>${icons.mic}</button>
-        <button type="button" class="mic" data-action="speaker" aria-label="Read replies aloud" aria-pressed="${speakReplies ? 'true' : 'false'}" hidden>${icons.speaker}</button>
-        <button class="btn" data-send>Send</button></form></section>
-    <aside class="live-cart"></aside></div>`)
+    <section class="chat"><h1 class="sr">Genie</h1><div class="log" role="log" aria-live="off" tabindex="0" aria-label="Conversation"></div><p class="sr" role="status" data-announce></p>
+      <div class="foot-chat"><div class="chat-dock"><button type="button" class="latest" data-action="latest" hidden>Latest message</button>
+      <form class="composer" data-submit="send"><textarea name="message" rows="1" maxlength="2000" enterkeyhint="send" aria-label="Message Genie" placeholder="${REST}"></textarea>
+        <button type="button" class="icon-btn" data-action="mic" aria-label="Speak your request" aria-pressed="false" hidden>${icons.mic}</button>
+        <button type="button" class="icon-btn" data-action="speaker" aria-label="Read replies aloud" aria-pressed="${speakReplies ? 'true' : 'false'}" hidden>${icons.speaker}</button>
+        <button class="icon-btn send" data-send aria-label="Send">${icons.send}</button></form></div></div></section>
+    <aside class="live-cart" aria-label="Cart beside the chat"></aside></div>`)
   const log = root.querySelector('.log')
   const box = root.querySelector('textarea')
   const announce = (text) => { root.querySelector('[data-announce]').textContent = text }
@@ -100,14 +123,17 @@ export function genie(root, { id }) {
   /** Always shows the real cart, whoever changed it: you, Genie, a friend or another app. */
   function drawCart() {
     const cart = store.cart
-    paint(root.querySelector('.live-cart'), !cart?.items.length
-      ? html`<div class="bill"><h2>Your cart</h2><p class="bill-note">Empty for now. It fills up here as you chat.</p></div>`
+    const follow = turns.length > 0 && nearEnd()
+    patch(root.querySelector('.live-cart'), !cart?.items.length
+      ? html`<div class="bill day"><h2>Your cart</h2><p class="bill-note">Empty for now. It fills up here as you chat.</p></div>`
       : html`${cartBill(cart, 'Your cart', cart.restaurant?.name, html`<a class="btn wide" href="#/cart">Edit cart</a>`)}
-        <a class="cart-strip" href="#/cart"><b>${plural(cart.items.reduce((n, i) => n + i.quantity, 0), 'item')} · ${rupees(cart.totalPaise)}</b><span>${cart.restaurant?.name}</span></a>`)
+        <a class="cart-strip" href="#/cart"><b class="num" data-key="${cart.totalPaise}">${plural(cart.items.reduce((n, i) => n + i.quantity, 0), 'item')} · ${rupees(cart.totalPaise)}</b><span>${cart.restaurant?.name}</span></a>`)
+    // The strip takes room from the chat on a phone; keep the newest message in view.
+    if (follow) toEnd()
   }
 
   function drawHistory() {
-    paint(root.querySelector('.history'), html`<button class="btn secondary wide" data-action="new">New conversation</button>
+    paint(root.querySelector('.history'), html`<button class="btn secondary wide" data-action="new">${icons.plus}New chat</button>
       ${conversations.length > 0 && html`<details class="earlier" ${window.innerWidth > 900 && html`open`}><summary>Earlier</summary><ul>${conversations.map((c) => html`<li><a href="#/genie/${c.id}" ${c.id === conversationId && html`aria-current="page"`}><span class="clip">${c.title}</span><small>${when(c.updatedAt)}</small></a></li>`)}</ul></details>`}`)
   }
 
@@ -122,13 +148,17 @@ export function genie(root, { id }) {
     }
     return html`${lines.length > 0 && html`<ul class="activity">${lines.map((l) => html`<li class="${l.busy && 'busy'}">${!l.busy && icons.check}${l.label}</li>`)}</ul>`}${trace(turn)}`
   }
-  /** The exact tool calls behind a reply, for anyone who wants to look. */
+  /** The steps behind a reply, in plain words. With tool names switched on, the exact calls instead. */
   function trace(turn) {
-    const calls = turn.calls.filter((c) => c.ok !== undefined && !SERVER_NOTES.has(c.name))
-    return calls.length > 0 && html`<details class="trace" ${turn.traceOpen && html`open`} data-turn="${turns.indexOf(turn)}"><summary>${plural(calls.length, 'tool call')}</summary><ol>${calls.map((c) => {
+    const exact = showsToolNames()
+    const calls = turn.calls.filter((c) => c.ok !== undefined && !SERVER_NOTES.has(c.name) && (exact || ACTIVITY[c.name]))
+    if (calls.length === 0) return ''
+    const step = (c) => {
+      if (!exact) return html`<li class="${!c.ok && 'failed'}"><b>${ACTIVITY[c.name][c.ok ? 1 : 0]}</b><small>${describe(c)}</small></li>`
       const args = Object.entries(c.arguments ?? {}).map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`).join(', ')
       return html`<li class="${!c.ok && 'failed'}"><code>${c.name}</code>${args && html` <span>${args}</span>`}<small>${c.ok ? '' : 'Refused. '}${c.summary}</small></li>`
-    })}</ol></details>`
+    }
+    return html`<details class="trace" ${turn.traceOpen && html`open`} data-turn="${turns.indexOf(turn)}"><summary>${exact ? plural(calls.length, 'tool call') : `How Genie got here: ${plural(calls.length, 'step')}`}</summary><ol>${calls.map(step)}</ol></details>`
   }
   /** A live card in the chat for an order: each step appears as the server pushes it. */
   function orderCard(turn) {
@@ -138,7 +168,8 @@ export function genie(root, { id }) {
     const active = !['DELIVERED', 'CANCELLED'].includes(order.status)
     return html`<section class="track-card" aria-label="Order from ${order.restaurantName}"><h3>${STATUS[order.status].title}</h3>
       <p class="muted">${order.restaurantName} · ${rupees(order.totalPaise)}${active && order.estimatedDeliveryAt && ` · around ${time(order.estimatedDeliveryAt)}`}</p>
-      <ul>${history.map((h) => html`<li><span class="grow">${STATUS[h.toStatus].step}</span><time class="num">${time(h.createdAt)}</time></li>`)}</ul>
+      ${orderBars(order.status)}
+      <ul>${history.map((h) => html`<li data-key="${h.toStatus}">${icons.check}<span class="grow">${STATUS[h.toStatus].step}</span><time class="num">${time(h.createdAt)}</time></li>`)}</ul>
       <p><a href="#/orders/${order.id}">Follow it</a>${history.some((h) => h.simulated) && html` <small class="muted">Demo progress, not a real kitchen</small>`}</p></section>`
   }
   function outcome(turn) {
@@ -151,31 +182,45 @@ export function genie(root, { id }) {
     if (turn.cart?.items.length && turn.changedCart) {
       return html`<div class="turn-card">${cartBill(turn.cart, 'Your cart', turn.cart.restaurant?.name, turn === turns.at(-1) && html`<a class="btn wide" href="#/cart">View cart</a>`)}</div>`
     }
+    if (turn === turns.at(-1) && turn.done && turn.calls.some((c) => YES_OR_NO.has(c.summary))) {
+      return html`<div class="quick"><button class="btn secondary" data-action="answer">Yes</button><button class="btn secondary" data-action="answer">No</button></div>`
+    }
     const dishes = turn.done ? dishesInReply(turn) : []
-    return dishes.length > 0 && html`<ul class="suggestions">${dishes.map((d) => html`<li class="card suggestion">${dishPhoto(d.name)}<div class="grow"><b>${foodMark(d.vegType)}<span>${dishParts(d.name).dish}</span></b>
+    const held = (d) => store.cart?.items.find((i) => i.dishId === d.id)?.quantity ?? 0
+    return dishes.length > 0 && html`<ul class="suggestions">${dishes.map((d) => html`<li class="card suggestion" data-key="${d.id}">${dishPhoto(d.name)}<div class="grow"><b>${foodMark(d.vegType)}<span>${dishParts(d.name).dish}</span></b>
       <small>${d.restaurantName}<br>${dishParts(d.name).option} · ${spice(d.spiceLevel)} · ${rupees(d.pricePaise)} · about ${d.etaMinutes} min</small></div>
-      <button class="btn secondary" data-action="add" data-dish="${d.id}" data-restaurant="${d.restaurantId}" data-place="${d.restaurantName}" data-name="${d.name}" aria-label="Add ${d.name} from ${d.restaurantName}">Add</button></li>`)}</ul>`
+      ${held(d) > 0 ? stepper(held(d), d.name, d.id) : html`<button class="btn secondary" data-action="add" data-dish="${d.id}" data-restaurant="${d.restaurantId}" data-place="${d.restaurantName}" data-name="${d.name}" aria-label="Add ${d.name} from ${d.restaurantName}">Add</button>`}</li>`)}</ul>`
   }
   const turnView = (turn) => html`${turn.user && html`<p class="mine">${turn.user}</p>`}
-    ${turn.orderId && !turn.text ? orderCard(turn) : html`<div class="reply">${activity(turn)}
-      ${turn.text ? richText(turn.text) : !turn.done && !turn.error && html`<p class="thinking">Thinking<span aria-hidden="true">…</span></p>`}${turn.orderId ? orderCard(turn) : outcome(turn)}
+    ${turn.orderId && !turn.text ? orderCard(turn) : html`<div class="reply">${flame(!turn.done && !turn.error ? 'working' : '')}${activity(turn)}
+      ${turn.text ? richText(turn.text) : !turn.done && !turn.error && html`<p class="thinking">Thinking<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></p>`}${turn.orderId ? orderCard(turn) : outcome(turn)}
       ${turn.error && html`<div class="note warn" role="alert"><p>${turn.error}</p>${turn === turns.at(-1) && html`<button class="btn secondary" data-action="again">Try again</button>`}</div>`}</div>`}`
 
+  const nearEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 160
+  const toEnd = (behavior = 'instant') => log.scrollTo({ top: log.scrollHeight, behavior: calm() ? 'instant' : behavior })
   function drawLog({ stick = true } = {}) {
-    if (loadError) return paint(log, html`<div class="empty" role="alert"><h2>That conversation didn’t load</h2><p>${loadError.message}</p><button class="btn secondary" data-action="new">Start a new one</button></div>`)
+    if (!store.user) return
+    if (loadError) return patch(log, html`<div class="empty" role="alert">${thali(0)}<h2>That conversation didn’t load</h2><p>${loadError.message}</p><button class="btn secondary" data-action="new">Start a new one</button></div>`)
     const { profile } = store.user
-    const nearEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 160
-    paint(log, turns.length === 0 ? html`<div class="intro"><h2>What are you in the mood for?</h2>
-      <p class="muted">Genie only suggests food that fits you: ${DIET_SHORT[profile.dietaryPreference]}${profile.allergens.length > 0 && ', with your allergens left out'}. You always confirm the order yourself.</p>
-      <ul class="starters">${starters(ideas).map((s) => html`<li><button class="chip" data-action="starter">${s}</button></li>`)}</ul></div>`
-      : turns.map((turn) => html`<div class="turn">${turnView(turn)}</div>`))
-    if (stick || nearEnd) log.scrollTop = log.scrollHeight
+    const follow = stick || nearEnd()
+    // Only what changed is touched, so a long chat stays smooth while a reply is written.
+    patch(log, turns.length === 0 ? (loading ? html`<p class="loading">Opening your chat…</p>` : html`<div class="intro">${thali()}<h2>What are you in the mood for?</h2>
+      <p class="muted">Genie follows your saved preferences: ${DIET_SHORT[profile.dietaryPreference]}${profile.allergens.length > 0 && ', with your allergens left out'}. You always confirm the order yourself.</p>
+      <ul class="starters">${starters(ideas).map((s) => html`<li><button class="chip" data-action="starter"><span>${s}</span>${icons.next}</button></li>`)}</ul></div>`)
+      : turns.map((turn, i) => html`<div class="turn" data-key="turn-${i}">${turnView(turn)}</div>`))
+    if (turns.length === 0) log.scrollTop = 0
+    else if (follow) toEnd()
+    showLatest()
   }
+  const showLatest = () => { root.querySelector('.latest').hidden = turns.length === 0 || nearEnd() }
   function setSending(value) {
     sending = value
     const button = root.querySelector('[data-send]')
-    button.textContent = value ? 'Working…' : 'Send'
+    button.setAttribute('aria-label', value ? 'Working…' : 'Send')
+    button.toggleAttribute('data-busy', value)
     button.disabled = value
+    // A reply that ends in a question is waiting for an answer in the customer's own words.
+    if (!value) box.placeholder = turns.at(-1)?.text.trim().endsWith('?') ? 'Reply to Genie' : REST
   }
 
   function fromSaved(messages) {
@@ -288,7 +333,7 @@ export function genie(root, { id }) {
     const finish = () => {
       listening = null
       button.setAttribute('aria-pressed', 'false')
-      box.placeholder = 'What do you feel like?'
+      box.placeholder = REST
     }
     button.setAttribute('aria-pressed', 'true')
     label('Listening… pause when you’re done')
@@ -303,7 +348,8 @@ export function genie(root, { id }) {
       },
     })
   }
-  const grow = () => { box.rows = Math.min(5, box.value.split('\n').length + Math.floor(box.value.length / 60)) || 1 }
+  // Browsers that cannot size the box to its text by themselves.
+  const grow = () => { if (!CSS.supports('field-sizing', 'content')) box.rows = Math.min(5, box.value.split('\n').length + Math.floor(box.value.length / 60)) || 1 }
   const submit = () => {
     if (sending) return
     const message = box.value
@@ -322,7 +368,7 @@ export function genie(root, { id }) {
     root.querySelector('[data-action=speaker]').hidden = !output
   })
   const stops = [
-    subscribe(drawCart),
+    subscribe(() => { drawCart(); if (turns.length > 0) drawLog({ stick: false }) }),
     onReconnect(loadTracking),
     onOrderUpdate((event) => {
       const known = turns.filter((t) => t.orderId === event.order.id)
@@ -335,8 +381,12 @@ export function genie(root, { id }) {
   ]
   if (id) {
     backend.conversation(id).then((c) => { turns = fromSaved(c.messages); loadTracking() }, (error) => { loadError = error; conversationId = null })
-      .finally(() => root.isConnected && drawLog())
+      .finally(() => { loading = false; if (root.isConnected) drawLog() })
   }
+  // Opened with a suggestion from Explore: it is put in the box, and sent only when the customer says so.
+  const ask = query.get('ask')
+  if (ask) { box.value = ask.slice(0, 2000); grow(); box.focus({ preventScroll: true }) }
+  log.addEventListener('scroll', showLatest, { passive: true })
   const onKey = (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit() }
   }
@@ -344,9 +394,17 @@ export function genie(root, { id }) {
   box.addEventListener('input', grow)
   // Redraws must not close a trace someone has opened.
   log.addEventListener('toggle', (event) => { const t = turns[event.target.dataset?.turn]; if (t) t.traceOpen = event.target.open }, true)
+  const change = async (el, by) => {
+    const { action, id: dish } = el.dataset
+    await stepQuantity(el, by)
+    drawLog({ stick: false })
+    log.querySelector(`[data-action="${action}"][data-id="${dish}"]`)?.focus({ preventScroll: true })
+  }
   const off = onActions(root, {
     send: submit,
     starter: (el) => send(el.textContent),
+    answer: (el) => send(el.textContent),
+    latest: () => toEnd('smooth'),
     again: () => { const failed = turns.pop(); send(failed.user) },
     mic: toggleMic,
     speaker: (el) => {
@@ -358,7 +416,14 @@ export function genie(root, { id }) {
     },
     yes: () => send('Yes, place it'),
     new: () => { if (location.hash === '#/genie') { conversationId = null; turns = []; loadError = null; drawHistory(); drawLog() } else location.hash = '#/genie' },
-    add: (el) => busy(el, 'Adding…', () => addDish({ restaurantId: el.dataset.restaurant, restaurantName: el.dataset.place, dishId: el.dataset.dish, name: el.dataset.name })),
+    add: (el) => busy(el, 'Adding…', async () => {
+      const { dish, restaurant, place, name } = el.dataset
+      await addDish({ restaurantId: restaurant, restaurantName: place, dishId: dish, name })
+      // The button has become a quantity control; keep the keyboard where it was.
+      if (document.activeElement === document.body) log.querySelector(`[data-action=more][data-id="${dish}"]`)?.focus({ preventScroll: true })
+    }),
+    less: (el) => change(el, -1),
+    more: (el) => change(el, 1),
   })
   return () => { controller?.abort(); listening?.cancel(); stopSpeaking(); stops.forEach((stop) => stop()); off() }
 }

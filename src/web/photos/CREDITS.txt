@@ -1,2 +1,45 @@
-Photos are from Unsplash (https://unsplash.com/license) and are illustrative: the supplied dataset has
-no pictures. Dishes without a fair match show a plain tile instead of a misleading photo.
+Photos are illustrative: the supplied dataset has no pictures.
+
+From Unsplash (https://unsplash.com/license): every photo not listed below, including the thali
+and its bowls in thali/, which are cut out of thali-dark.webp.
+
+From Wikimedia Commons, cropped and resized. small/ holds square versions of the same photos.
+The CC BY-SA photos, as changed here, stay under the same licence.
+The app shows this list to customers under "Photo credits".
+
+brownie.webp  Chocolate brownie, by Miansari66, CC0
+  https://commons.wikimedia.org/wiki/File:Chocolate_Brownie_Decorated.jpg
+chikki.webp  Peanut chikki, by Zeel Patel, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Peanut_Chikki.JPG
+dabeli.webp  Dabeli, by Kanikatwl, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Daabeli.JPG
+gulab-jamun.webp  Gulab jamun, by Cabeza2000, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Gulab_jamun_(Gibraltar,_November_2020).jpg
+jeera-rice.webp  Jeera rice, by Divya Kudua, CC BY 2.0
+  https://commons.wikimedia.org/wiki/File:Jeera_Rice_India.jpg
+kathi-roll.webp  Chicken kathi roll, by Vivekpat30, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Chicken-kathi-roll-recipe.jpg
+kung-pao.webp  Kung pao chicken, by Anagoria, CC BY 3.0
+  https://commons.wikimedia.org/wiki/File:2016-09-17_Kung_Bao_chicken_at_Baifuyuan_Restaurant_anagoria.jpg
+lemon-rice.webp  Lemon rice, by ನಳಪಾಕ, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:%E0%B2%9A%E0%B2%BF%E0%B2%A4%E0%B3%8D%E0%B2%B0%E0%B2%BE%E0%B2%A8%E0%B3%8D%E0%B2%A8.JPG
+manchurian.webp  Gobi manchurian, by Dharmadhyaksha, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Dry_Gobi_Manchurians.JPG
+noodles.webp  Hakka noodles, by Aparna Balasubramanian, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Hakka_Noodles.JPG
+rasmalai.webp  Rasmalai, by Cloud2225, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Homemade_rasmalai.jpg
+upma.webp  Upma, by Upendra Kanda, CC BY 2.0
+  https://commons.wikimedia.org/wiki/File:Bowl_of_delicious_upma_(6005013773).jpg
+vada-pav.webp  Vada pav, by Mahi Tatavarty, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:%22Vaulting_Vadapav%22.jpg
+pani-puri.webp  Pani puri, by Rupamdas75, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Panipuri,_Golgappa,_Phuchka.jpg
+fish-fry.webp  Fish fry, by Muskansriv317, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Meen_Varuthathu.jpg
+khichdi.webp  Khichdi, by Rajeeb Dutta, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:%E0%A6%96%E0%A6%BF%E0%A6%9A%E0%A7%81%E0%A6%A1%E0%A6%BC%E0%A6%BF_(Khichuri)-MA18.jpg
+fruit-custard.webp  Fruit custard, by Aliva Sahoo, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Fruit_Custard_2.jpg
+chilli-paneer.webp  Chilli paneer, by Gpkp, CC BY-SA 4.0
+  https://commons.wikimedia.org/wiki/File:Paneer_Chilli,_Bengaluru_(2026)_02.jpg

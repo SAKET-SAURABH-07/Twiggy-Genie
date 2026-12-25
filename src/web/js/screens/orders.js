@@ -1,12 +1,15 @@
 import { backend } from '../api.js'
 import { replaceCart } from '../cart-actions.js'
 import { onOrderUpdate, onReconnect } from '../live.js'
-import { bill, emptyState, errorState, icons, orderItems, skeletons } from '../components.js'
-import { busy, html, onActions, openDialog, paint, toast } from '../dom.js'
+import { bill, emptyState, errorState, icons, orderItems, orderBars, skeletons, thali } from '../components.js'
+import { busy, html, onActions, openDialog, patch, toast } from '../dom.js'
 import { dishParts, orderNumber, rupees, STATUS, time, when } from '../format.js'
+import { dishPhoto } from '../photos.js'
 import { store } from '../store.js'
 
 const JOURNEY = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']
+/** The table fills as the order moves on: bowls served at each step it has really reached. */
+const SERVED = { PLACED: 1, ACCEPTED: 3, PREPARING: 5, OUT_FOR_DELIVERY: 6, DELIVERED: 7, CANCELLED: 0 }
 const ACTIVE = new Set(['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY'])
 // Changes are pushed (live.js); this slow check only covers a stream that could not connect.
 const REFRESH_MS = 20_000
@@ -26,15 +29,17 @@ const summary = (order) => order.items.map((i) => `${dishParts(i.dishName).dish}
 function orderList(root) {
   let list = null
   let error = null
-  const row = (order) => html`<li><a class="order-row" href="#/orders/${order.id}"><div class="grow"><h3>${order.restaurantName}</h3>
+  const row = (order) => html`<li data-key="${order.id}" data-reveal><a class="order-row" href="#/orders/${order.id}">${dishPhoto(order.items[0].dishName)}<div class="grow"><h3>${order.restaurantName}</h3>
       <p class="muted clip">${summary(order)}</p><p class="muted small">${when(order.createdAt)}</p></div>
-      <div class="order-side"><b class="num">${rupees(order.totalPaise)}</b><span class="status ${order.status.toLowerCase()}">${STATUS[order.status].title.replace(/\..*/, '')}</span></div></a></li>`
+      <div class="order-side"><b class="num">${rupees(order.totalPaise)}</b><span class="status ${order.status.toLowerCase()}">${STATUS[order.status].title}</span></div></a></li>`
+  const live = (order) => html`<li data-key="${order.id}"><a class="order-row order-card night" href="#/orders/${order.id}"><div class="grow"><div class="between"><div><p class="muted">${order.restaurantName}</p><h3>${STATUS[order.status].title}</h3></div><b class="num">${rupees(order.totalPaise)}</b></div>
+      <p class="muted clip">${summary(order)}</p>${order.estimatedDeliveryAt && html`<p>Expected around <b class="num">${time(order.estimatedDeliveryAt)}</b></p>`}${orderBars(order.status)}</div></a></li>`
   function draw() {
     const active = (list ?? []).filter((o) => ACTIVE.has(o.status))
     const past = (list ?? []).filter((o) => !ACTIVE.has(o.status))
-    paint(root, html`<div class="page medium"><h1>My orders</h1>${error ? errorState(error) : !list ? skeletons(3, 'stack') : list.length === 0
+    patch(root, html`<div class="page medium"><h1>My orders</h1>${error ? errorState(error) : !list ? skeletons(3, 'rows stack') : list.length === 0
       ? emptyState('No orders yet', 'When you confirm an order it will show up here.', html`<a class="btn" href="#/explore">Explore restaurants</a>`)
-      : html`${active.length > 0 && html`<h2>On the go</h2><ul class="rows">${active.map(row)}</ul>`}${past.length > 0 && html`<h2>Earlier</h2><ul class="rows">${past.map(row)}</ul>`}`}</div>`)
+      : html`${active.length > 0 && html`<h2>On the go</h2><ul class="rows">${active.map(live)}</ul>`}${past.length > 0 && html`<h2>Earlier</h2><ul class="rows">${past.map(row)}</ul>`}`}</div>`)
   }
   async function load() {
     try { list = (await backend.orders()).orders; error = null } catch (failure) { if (!list) error = failure }
@@ -52,6 +57,7 @@ function orderDetail(root, id, isNew) {
   let lastDrawn = ''
   /** Why "Order again" did not work. Stays on the page until the next try. */
   let againProblem = null
+  let news = ''
 
   function timeline({ order, history }) {
     const reached = new Map(history.map((h) => [h.toStatus, h]))
@@ -59,24 +65,26 @@ function orderDetail(root, id, isNew) {
     return html`<ol class="timeline">${steps.map((s) => {
       const event = reached.get(s)
       const state = s === order.status ? (s === 'DELIVERED' ? 'done' : 'now') : event ? 'done' : 'next'
-      return html`<li class="${state} ${s === 'CANCELLED' && 'cancelled'}" ${state === 'now' && html`aria-current="step"`}><span>${STATUS[s].step}</span>${event && html`<time class="num" datetime="${event.createdAt}">${time(event.createdAt)}</time>`}</li>`
+      return html`<li class="${state} ${s === 'CANCELLED' && 'cancelled'}" data-key="${s}" ${state === 'now' && html`aria-current="step"`}><i class="spot">${icons[s]}</i><span>${STATUS[s].step}</span>${event && html`<time class="num" datetime="${event.createdAt}">${time(event.createdAt)}</time>`}</li>`
     })}</ol>`
   }
   function draw() {
-    if (error) return paint(root, html`<div class="page medium"><a class="crumb" href="#/orders">All orders</a>${error.status === 404
+    if (error) return patch(root, html`<div class="page medium"><a class="crumb" href="#/orders">${icons.back}All orders</a><h1 class="sr">Order</h1>${error.status === 404
       ? emptyState('We can’t find that order', 'It may belong to another account.', html`<a class="btn" href="#/orders">My orders</a>`) : errorState(error)}</div>`)
-    if (!data) return paint(root, html`<div class="page medium"><div class="skeleton tall"></div></div>`)
+    if (!data) return patch(root, html`<div class="page medium"><h1 class="sr">Your order</h1><div class="skeleton tall"></div></div>`)
     const { order, history } = data
     const simulated = history.some((h) => h.simulated)
-    paint(root, html`<div class="page with-side"><div>
-      <a class="crumb" href="#/orders">All orders</a>
-      ${isNew && order.status === 'PLACED' && html`<p class="order-placed">${icons.check} Order placed</p>`}
-      <h1 data-status>${STATUS[order.status].title}</h1>
+    patch(root, html`<section class="track-hero night"><div class="track-in"><div>
+      <a class="crumb" href="#/orders">${icons.back}All orders</a>
+      ${isNew && order.status === 'PLACED' && html`<br><span class="order-placed">${icons.check} Order placed</span>`}
+      <h1 data-status>${STATUS[order.status].title}</h1><p class="sr" role="status">${news}</p>
       <p class="muted">Order ${orderNumber(order.id)} · ${order.restaurantName}</p>
       ${ACTIVE.has(order.status) && order.estimatedDeliveryAt && html`<p class="eta">Expected around <b class="num">${time(order.estimatedDeliveryAt)}</b></p>`}
-      ${order.cancellationReason && html`<p class="muted">Reason: ${order.cancellationReason}</p>`}
-      ${timeline(data)}
-      <p class="muted small">${simulated ? 'This is a demo: progress is simulated, not reported by a real kitchen or courier.' : ACTIVE.has(order.status) ? 'Updates here by itself. This shows order progress, not a courier’s location.' : ''}</p>
+      ${order.cancellationReason && html`<p class="muted">Reason: ${order.cancellationReason}</p>`}</div>
+      ${thali(SERVED[order.status], order.status === 'CANCELLED' ? 'off' : '')}
+      ${timeline(data)}</div></section>
+      <div class="page with-side"><div>
+      <p class="muted">${simulated ? 'This is a demo: progress is simulated, not reported by a real kitchen or courier.' : ACTIVE.has(order.status) ? 'Updates here by itself. This shows order progress, not a courier’s location.' : ''}</p>
       <div class="actions">${order.canCancel && html`<button class="btn secondary" data-action="cancel">Cancel order</button>`}
         ${!ACTIVE.has(order.status) && html`<button class="btn" data-action="again">Order again</button>`}
         <a class="btn secondary" href="#/genie">Ask Genie about this</a></div>
@@ -103,8 +111,9 @@ function orderDetail(root, id, isNew) {
     if (!root.isConnected || now === lastDrawn) return
     const first = lastDrawn === ''
     lastDrawn = now
+    // The heading and the timeline show the change; this says it aloud.
+    if (!first && data) news = STATUS[data.order.status].title
     draw()
-    if (!first && data) toast(STATUS[data.order.status].title)
     if (data) document.title = `${STATUS[data.order.status].title} · Twiggy Genie`
   }
   draw()

@@ -1,6 +1,6 @@
 import { backend, setToken } from '../api.js'
 import { busy, html, onActions, paint } from '../dom.js'
-import { photo } from '../photos.js'
+import { thali } from '../components.js'
 import { ALLERGENS, CITIES, DIETS } from '../format.js'
 import { refreshCart, setUser } from '../store.js'
 
@@ -11,6 +11,8 @@ export async function enter(token) {
   location.hash = '#/explore'
 }
 
+/** The word on the button is its name; it is outside the label so the field keeps its own. */
+const password = (input) => html`<div class="secret">${field('Password', input.box, input.hint)}<button type="button" data-action="reveal" aria-pressed="false">Show</button></div>`
 const field = (label, input, hint) => html`<label class="field"><span>${label}</span>${input}${hint && html`<small>${hint}</small>`}</label>`
 
 export const dietChoices = (selected) => html`<fieldset class="choices"><legend>What do you eat?</legend>${Object.entries(DIETS).map(
@@ -28,9 +30,9 @@ export function welcome(root) {
   const signIn = () => html`<form data-submit="signin" class="stack" novalidate>
     <h1>Welcome back</h1>
     ${field('Email', html`<input name="email" type="email" autocomplete="email" required>`)}
-    ${field('Password', html`<input name="password" type="password" autocomplete="current-password" required>`)}
+    ${password({ box: html`<input name="password" type="password" autocomplete="current-password" required>` })}
     <p class="form-error" role="alert"></p>
-    <button class="btn wide">Sign in</button>
+    <button class="btn wide big">Sign in</button>
     <p>New here? <button type="button" class="link" data-action="mode" data-mode="signup">Create an account</button></p>
   </form>`
 
@@ -38,7 +40,7 @@ export function welcome(root) {
     () => html`<h1>Create your account</h1>
       ${field('Your name', html`<input name="name" autocomplete="name" maxlength="100" value="${draft.name}" required>`)}
       ${field('Email', html`<input name="email" type="email" autocomplete="email" value="${draft.email}" required>`)}
-      ${field('Password', html`<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" value="${draft.password}" required>`, 'At least 8 characters')}`,
+      ${password({ box: html`<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" value="${draft.password}" required>`, hint: 'At least 8 characters' })}`,
     () => html`<h1>What suits you?</h1><p class="muted">We only show food that fits. You can change this any time.</p>
       ${dietChoices(draft.dietaryPreference)}${allergenChoices(draft.allergens)}`,
     () => html`<h1>Where should it go?</h1>
@@ -47,9 +49,9 @@ export function welcome(root) {
       ${field('Usual budget per order (optional)', html`<input name="defaultBudget" type="number" inputmode="numeric" min="1" max="100000" value="${draft.defaultBudget}">`, 'In rupees. A guide for Genie, never a block.')}`,
   ]
   const signUp = () => html`<form data-submit="next" class="stack" novalidate>
-    <p class="muted">Step ${step + 1} of 3</p>${steps[step]()}
+    <div><p class="muted">Step ${step + 1} of 3</p><div class="progress" aria-hidden="true">${[0, 1, 2].map((n) => html`<i class="${n <= step && 'on'}"></i>`)}</div></div>${steps[step]()}
     <p class="form-error" role="alert"></p>
-    <button class="btn wide">${step === 2 ? 'Create account' : 'Continue'}</button>
+    <button class="btn wide big">${step === 2 ? 'Create account' : 'Continue'}</button>
     ${step > 0
       ? html`<button type="button" class="link" data-action="back">Back</button>`
       : html`<p>Already have an account? <button type="button" class="link" data-action="mode" data-mode="signin">Sign in</button></p>`}
@@ -57,9 +59,9 @@ export function welcome(root) {
 
   function draw() {
     paint(root, html`<div class="welcome">
-      <div class="welcome-photo">${photo('thali-dark', 'ph', true)}<p>Dinner that fits you, not the other way round.</p></div>
+      <div class="welcome-table night">${thali()}<p>Food that suits you, brought to your door.</p></div>
       <div class="welcome-form">${mode === 'signin' ? signIn() : signUp()}
-        <p class="muted small">Building or judging? <a href="#/developer">Developer access</a></p></div>
+        <p class="small"><a href="#/developer">Developer access</a></p></div>
     </div>`)
   }
   const fail = (form, message) => { form.querySelector('.form-error').textContent = message }
@@ -76,6 +78,13 @@ export function welcome(root) {
   return onActions(root, {
     mode: (el) => { mode = el.dataset.mode; step = 0; draw() },
     back: () => { step -= 1; draw() },
+    reveal: (el) => {
+      const input = el.closest('.secret').querySelector('input')
+      const show = input.type === 'password'
+      input.type = show ? 'text' : 'password'
+      el.textContent = show ? 'Hide' : 'Show'
+      el.setAttribute('aria-pressed', String(show))
+    },
     signin: (form) => {
       if (!valid(form)) return
       const data = new FormData(form)

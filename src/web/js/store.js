@@ -2,6 +2,8 @@
 import { backend } from './api.js'
 
 export const store = { user: null, cart: null, group: null }
+/** The restaurant card opened last: what its page can show while the menu loads. */
+export const lastPlace = {}
 const listeners = new Set()
 
 export function subscribe(listener) {

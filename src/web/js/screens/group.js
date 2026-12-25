@@ -1,7 +1,7 @@
 // The page a friend opens from a group order link. No account needed: just a name.
 import { backend } from '../api.js'
-import { emptyState, errorState, foodMark, stepper } from '../components.js'
-import { busy, html, onActions, paint, toast } from '../dom.js'
+import { emptyState, errorState, foodMark, rating, stepper, thali } from '../components.js'
+import { busy, html, onActions, patch, toast } from '../dom.js'
 import { allergenText, dishParts, openText, plural, rupees, spice, STATUS } from '../format.js'
 import { dishPhoto, photo, restaurantPhotoName } from '../photos.js'
 
@@ -21,34 +21,34 @@ export function group(root, { id: code }) {
   let lastDrawn = ''
   let saving = 0
 
-  const order = () => html`<section class="bill" aria-label="The order so far"><h2>The order so far</h2>
+  const order = () => html`<section class="bill day" aria-label="The order so far"><h2>The order so far</h2>
     ${data.items.length === 0 ? html`<p class="bill-note">Nothing yet. Be the first to add something.</p>` : html`
-      <ul class="bill-lines">${data.items.map((i) => html`<li>${foodMark(i.vegType)}<span class="grow">${dishParts(i.name).dish}<small>${i.lines.map((l) => `${l.by ?? data.hostName} × ${l.quantity}`).join(', ')}</small></span><span class="num">${rupees(i.lineTotalPaise)}</span></li>`)}</ul>
+      <ul class="bill-lines">${data.items.map((i) => html`<li data-key="${i.dishId ?? i.name}">${foodMark(i.vegType)}<span class="grow">${dishParts(i.name).dish}<small>${i.lines.map((l) => `${l.by ?? data.hostName} × ${l.quantity}`).join(', ')}</small></span><span class="num">${rupees(i.lineTotalPaise)}</span></li>`)}</ul>
       <dl class="bill-sums"><div class="bill-total"><dt>Total</dt><dd class="num">${rupees(data.totalPaise)}</dd></div></dl>
       <p class="bill-note">With delivery. ${data.hostName} confirms and places the order.</p>`}</section>`
 
   function draw() {
-    if (error) return paint(root, html`<div class="page narrow"><h1>Group order</h1>${error.status === 404
+    if (error) return patch(root, html`<div class="page narrow"><h1>Group order</h1>${error.status === 404
       ? emptyState('This link isn’t valid', 'Ask your friend to send it again.', '') : errorState(error)}</div>`)
-    if (!data) return paint(root, html`<div class="page"><div class="skeleton tall"></div></div>`)
+    if (!data) return patch(root, html`<div class="page"><h1 class="sr">Group order</h1><div class="skeleton tall"></div></div>`)
     const { restaurant: r, hostName } = data
     if (data.status !== 'OPEN') {
       const placed = data.status === 'ORDERED'
-      return paint(root, html`<div class="page narrow"><h1>${placed ? 'Ordered!' : 'This group order is closed'}</h1>
-        <p class="muted">${placed ? `${hostName} placed the order with ${r.name}.` : `${hostName} stopped sharing it. Ask them for a new link.`}</p>
-        ${placed && data.orderStatus && html`<p class="eta">${STATUS[data.orderStatus].title}</p>`}</div>`)
+      return patch(root, html`<div class="page narrow"><div class="empty">${thali(placed ? 7 : 0)}<h1>${placed ? 'Ordered!' : 'This group order is closed'}</h1>
+        <p>${placed ? `${hostName} placed the order with ${r.name}.` : `${hostName} stopped sharing it. Ask them for a new link.`}</p>
+        ${placed && data.orderStatus && html`<p class="eta"><b>${STATUS[data.orderStatus].title}</b></p>`}</div></div>`)
     }
     const joined = Boolean(data.me)
-    paint(root, html`<section class="place">${photo(restaurantPhotoName({ ...r, matchingDishes: data.menu }), 'hero-photo', true)}<div class="place-text">
-        <p>${hostName}’s group order</p><h1>${r.name}</h1><p>${r.cuisine} · ${openText(r)}</p></div></section>
+    patch(root, html`<section class="place night">${photo(restaurantPhotoName({ ...r, matchingDishes: data.menu }), 'place-photo', { eager: true })}<div class="place-text">
+        <p class="lead">${hostName}’s group order</p><h1>${r.name}</h1><ul class="facts">${r.rating && html`<li>${rating(r.rating)}</li>`}<li>${r.cuisine}</li><li>${openText(r)}</li></ul></div></section>
       <div class="page with-side"><div>
         ${!r.isOrderable && html`<p class="note warn">This restaurant isn’t taking orders right now.</p>`}
         ${joined ? html`<p class="muted">You’re in as ${data.me.name}. Add what you want; ${hostName} places the order.</p>` : html`
-          <form class="note join" data-submit="join"><label class="field grow"><span>Your name</span><input name="name" maxlength="40" autocomplete="given-name" required></label><button class="btn">Join</button></form>`}
+          <form class="panel join" data-submit="join"><label class="field grow"><span>Your name</span><input name="name" maxlength="40" autocomplete="given-name" required></label><button class="btn">Join</button></form>`}
         <ul class="rows menu-rows">${data.menu.map((d) => {
           const { dish, option } = dishParts(d.name)
           const mine = data.me?.quantities[d.id] ?? 0
-          return html`<li class="menu-row">${dishPhoto(d.name)}<div class="grow"><h2>${foodMark(d.vegType)}<span>${dish}</span></h2>
+          return html`<li class="menu-row" data-key="${d.id}" data-reveal>${dishPhoto(d.name)}<div class="grow"><h2>${foodMark(d.vegType)}<span>${dish}</span></h2>
             <p class="muted">${option} · ${spice(d.spiceLevel)} · ${rupees(d.pricePaise)}</p><p class="muted small">${allergenText(d.allergens)}</p></div>
             ${joined && r.isOrderable && (mine > 0 ? stepper(mine, d.name, d.id) : html`<button class="btn secondary" data-action="more" data-id="${d.id}" aria-label="Add ${d.name}">Add</button>`)}</li>`
         })}</ul>

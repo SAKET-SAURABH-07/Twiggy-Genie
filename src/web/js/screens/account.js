@@ -1,4 +1,5 @@
 import { backend, setToken } from '../api.js'
+import { icons } from '../components.js'
 import { busy, html, onActions, paint, toast } from '../dom.js'
 import { refreshCart, setUser, store } from '../store.js'
 import { allergenChoices, citySelect, dietChoices } from './welcome.js'
@@ -7,25 +8,26 @@ export function account(root) {
   function draw() {
     const { profile, email } = store.user
     paint(root, html`<div class="page narrow">
-      <h1>Your account</h1>
-      ${email && html`<p class="muted">${email}</p>`}
-      <form data-submit="save" class="stack">
-        <label class="field"><span>Name</span><input name="name" maxlength="100" value="${profile.name}" required></label>
-        ${dietChoices(profile.dietaryPreference)}
-        ${allergenChoices(profile.allergens)}
-        <label class="field"><span>City</span>${citySelect(profile.city)}</label>
-        <label class="field"><span>Delivery address</span><input name="deliveryAddress" maxlength="500" value="${profile.deliveryAddress}" required></label>
-        <div class="note">
-          <p>${profile.deliveryLocation
-            ? 'Delivery times are measured to the location you shared.'
-            : `Delivery times are measured from the centre of ${profile.city}. Share your location for a closer estimate.`}</p>
-          <button type="button" class="btn secondary" data-action="${profile.deliveryLocation ? 'forget' : 'locate'}">${profile.deliveryLocation ? 'Stop using my location' : 'Use my location'}</button>
-        </div>
-        <label class="field"><span>Usual budget per order (optional)</span><input name="defaultBudget" type="number" min="1" max="100000" value="${profile.defaultBudget ? Number(profile.defaultBudget) : ''}"></label>
+      <div class="page-head"><h1>Your account</h1>${email && html`<p class="muted">${email}</p>`}</div>
+      <form data-submit="save" class="settings">
+        <section class="panel"><h2>What you eat</h2>${dietChoices(profile.dietaryPreference)}${allergenChoices(profile.allergens)}
+          <p class="muted small">Dishes that don’t fit are left out everywhere, and Genie follows the same rules.</p></section>
+        <section class="panel"><h2>Where it goes</h2>
+          <label class="field"><span>Name</span><input name="name" maxlength="100" autocomplete="name" value="${profile.name}" required></label>
+          <label class="field"><span>City</span>${citySelect(profile.city)}</label>
+          <label class="field"><span>Delivery address</span><input name="deliveryAddress" maxlength="500" autocomplete="street-address" value="${profile.deliveryAddress}" required></label>
+          <div class="note">
+            <p>${profile.deliveryLocation
+              ? 'Delivery times are measured to the location you shared.'
+              : `Delivery times are measured from the centre of ${profile.city}. Share your location for a closer estimate.`}</p>
+            <button type="button" class="btn secondary" data-action="${profile.deliveryLocation ? 'forget' : 'locate'}">${icons.pin}${profile.deliveryLocation ? 'Stop using my location' : 'Use my location'}</button>
+          </div></section>
+        <section class="panel"><h2>What you spend</h2>
+          <label class="field"><span>Usual budget per order (optional)</span><input name="defaultBudget" type="number" inputmode="numeric" min="1" max="100000" value="${profile.defaultBudget ? Number(profile.defaultBudget) : ''}"><small>In rupees. A guide for Genie, never a block.</small></label></section>
         <p class="form-error" role="alert"></p>
-        <button class="btn wide">Save changes</button>
+        <div class="save-bar"><button class="btn wide big" data-save>Save changes</button></div>
       </form>
-      <button class="link quiet" data-action="signout">Sign out</button>
+      <p class="centre"><button class="link quiet" data-action="signout">Sign out</button></p>
     </div>`)
   }
   async function save(changes, message) {
@@ -36,7 +38,7 @@ export function account(root) {
   }
   draw()
   return onActions(root, {
-    save: (form) => busy(form.querySelector('.btn.wide'), 'Saving…', async () => {
+    save: (form) => busy(form.querySelector('[data-save]'), 'Saving…', async () => {
       const data = new FormData(form)
       try {
         await save({
