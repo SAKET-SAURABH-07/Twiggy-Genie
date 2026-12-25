@@ -1,5 +1,9 @@
 # Changelog
 
+## Free hosting plan (25 December 2026)
+
+- `render.yaml` uses Render's free instance instead of a paid one. An outside monitor on `/health` keeps it awake. No code change.
+
 ## Cart truth and budget approval (25 December 2026)
 
 No API, database schema or MCP tool change. New files `src/domain/pending-approval.ts` and `src/domain/claims.ts`.

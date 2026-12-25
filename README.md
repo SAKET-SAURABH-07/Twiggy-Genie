@@ -203,16 +203,20 @@ docker run --env-file .env -e HOST=0.0.0.0 -p 3000:3000 twiggy-genie \
   sh -c "node dist/db/migrate.js && node dist/db/seed-cli.js && exec node dist/server/index.js"
 ```
 
-**Render (paid instance) and Neon (free), both in Singapore:**
+**Render (free instance) and Neon (free), both in Singapore:**
 
 1. Create a Neon project in Singapore. Copy its **direct** connection string (connection pooling off).
 2. In Render choose New → Blueprint and pick this repository; `render.yaml` does the rest.
 3. Enter `DATABASE_URL`, `SARVAM_API_KEY` and `ALLOWED_ORIGINS` (the service's own `https://` address).
-4. Watch the Sarvam credit balance: anyone can create evaluation users, and each chat message costs money.
+4. Let a free uptime monitor open `https://<host>/health` every 5 minutes, so that the instance does not sleep.
+5. Watch the Sarvam credit balance: anyone can create evaluation users, and each chat message costs money.
 
-Not Render's own free database: it is deleted after 30 days. Not Render's free instance: it sleeps after 15 idle minutes and takes
-about a minute to wake, which can fail an automated test's first call. `/health` does not touch the database; `/health/ready`
-does, so do not poll that one.
+Not Render's own free database: it is deleted after 30 days. `/health` does not touch the database; `/health/ready` does, so do not
+poll that one.
+
+Limits of the free instance: without the monitor it sleeps after 15 idle minutes and takes about a minute to wake. Render may restart it
+at any time. An account gets 750 free hours a month, enough for one service running all month (744 hours), and 5 GB of traffic.
+A paid instance does not sleep: change `plan` in `render.yaml`.
 
 Checked locally: the image builds, prepares an empty database, serves the app, takes an MCP order, moves it forward and stops cleanly.
 **Not checked: a public deployment.** After deploying, run `node scripts/check-remote.mjs https://<host>`.
