@@ -32,10 +32,47 @@ export const dishParts = (name) => ({ dish: name.replace(VARIANT, ''), option: V
 const SPICE = ['No spice', 'Mild', 'Medium', 'Hot', 'Very hot', 'Extremely hot']
 export const spice = (level) => SPICE[level] ?? 'Spice not listed'
 
+// What the menu records about an option, in the order that says most when choosing.
+const OPTION_FACTS = [(o) => spice(o.spiceLevel), (o) => `${o.etaMinutes} min`, (o) => rupees(o.pricePaise), (o) => `★ ${o.rating}`]
+/**
+ * A label for each option of one dish. The menu can list the same size twice, with another price, spice or time.
+ * Those get the recorded fact that tells them apart ("Regular · 44 min"); a size listed once keeps its plain name.
+ */
+export function optionLabels(options) {
+  return options.map((option) => {
+    const twins = options.filter((o) => o.option === option.option)
+    if (twins.length === 1) return option.option
+    const separate = (facts) => new Set(twins.map((o) => facts.map((fact) => fact(o)).join())).size === twins.length
+    let facts = OPTION_FACTS.filter((fact) => separate([fact])).slice(0, 1)
+    if (facts.length === 0) for (const fact of OPTION_FACTS) if (!separate(facts)) facts = [...facts, fact]
+    return [option.option, ...facts.map((fact) => fact(option))].join(' · ')
+  })
+}
+
 export const DIETS = { veg: 'Vegetarian', eggetarian: 'Vegetarian and egg', nonveg: 'Non-vegetarian', jain: 'Jain' }
 export const DIET_SHORT = { veg: 'veg', eggetarian: 'veg and egg', nonveg: 'veg and non-veg', jain: 'Jain' }
 export const ALLERGENS = { dairy: 'Dairy', egg: 'Egg', gluten: 'Gluten', peanut: 'Peanut', shellfish: 'Shellfish', soy: 'Soy', tree_nut: 'Tree nuts' }
 export const allergenText = (list) => (list.length ? `Contains ${list.map((a) => ALLERGENS[a]?.toLowerCase() ?? a).join(', ')}` : 'No listed allergens')
+/** What was told to Genie but has no label to check, for the customer alone. Empty when there is nothing to say. */
+export function uncheckedText(notice) {
+  const { uncheckedAllergens = [], allergyUnspecified = false, uncheckedDiets = [] } = notice ?? {}
+  return [
+    allergyUnspecified ? 'You told Genie about an allergy without saying what to. Tell Genie which one before you order.' : '',
+    uncheckedAllergens.length ? `You told Genie to avoid ${uncheckedAllergens.join(', ')}. Dishes here have no label for that, so they aren’t checked for it. Order in Genie, or ask the restaurant.` : '',
+    uncheckedDiets.length ? `You told Genie you need ${uncheckedDiets.join(', ')} food. Dishes here have no label for that, so please ask the restaurant.` : '',
+  ].filter(Boolean).join(' ')
+}
+const FITS_DIET = { veg: (d) => d.vegType === 'veg', eggetarian: (d) => d.vegType !== 'nonveg', jain: (d) => d.jainFriendly, nonveg: () => true }
+/** Which rule a cart dish breaks: one saved in the profile, or one told to Genie. */
+export function misfitText(item, profile) {
+  const names = (list) => list.map((a) => ALLERGENS[a]?.toLowerCase() ?? a).join(', ')
+  if (item.ineligibilityReason === 'ALLERGEN') {
+    const saved = item.allergens.filter((a) => profile.allergens.includes(a))
+    if (saved.length) return `Contains ${names(saved)}, in your saved allergens`
+    return item.allergens.length === 1 ? `Contains ${names(item.allergens)}, which you told Genie to avoid` : `Contains ${names(item.allergens)}. You told Genie to avoid at least one of these`
+  }
+  return FITS_DIET[profile.dietaryPreference]?.(item) === false ? `Doesn’t fit your saved ${DIET_SHORT[profile.dietaryPreference]} diet` : 'Doesn’t fit the diet you told Genie about'
+}
 export const CITIES = ['Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Mumbai', 'Pune']
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 export const orderNumber = (id) => id.slice(0, 8).toUpperCase()

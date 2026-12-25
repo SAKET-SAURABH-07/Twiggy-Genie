@@ -508,18 +508,25 @@ describe('recovery replies that are not fit to send', () => {
     })
   }
 
-  for (const [say, text] of [
-    ['suggest a paneer dish', 'Kadai Paneer and Paneer Butter Masala are both veg and avoid peanuts. Would you like either?'],
+  // The third value is what the customer sees when an unsupported promise has to be taken out of the reply.
+  const USED: Array<[say: string, text: string, shown?: string]> = [
+    ['suggest a paneer dish', 'Kadai Paneer and Paneer Butter Masala are both veg and avoid peanuts. Would you like either?',
+      'Kadai Paneer and Paneer Butter Masala are both veg. Would you like either?'],
     ['mujhe kuch teekha khana hai', 'Schezwan Fried Rice (spice 5) veg hai aur usme soy hai. Kya aap yeh try karna pasand karenge?'],
     ['is the masala dosa safe for my peanut allergy?', 'Masala Dosa has no peanut listed, but please avoid it if your allergy is severe and ask the restaurant. Shall I look for others?'],
     ['what time is it?', "It's 7:30 pm. What would you like to eat?"],
     ['what spice level is the dosa?', 'The Masala Dosa has spice level 2. Would you like one?'],
     ['how late are you open?', 'Chaat Hub 1 is open until 11:00 pm. Would you like to see its menu?'],
-  ] as const) {
+  ]
+  for (const [say, text, shown = text] of USED) {
     test(`still used, because it answers the customer: ${text}`, async () => {
       replies = [FIND, CUT, { text }]
       const turn = await chat(await local(), say)
-      assert.ok(turn.reply.startsWith(text), turn.reply)
+      assert.ok(turn.reply.startsWith(shown), turn.reply)
+      if (shown !== text) {
+        assert.doesNotMatch(turn.reply, /avoid peanut/i)
+        assert.match(turn.reply, /can't rule out traces, so please ask the restaurant/)
+      }
     })
   }
 })

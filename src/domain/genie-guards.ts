@@ -1,3 +1,4 @@
+import { allergensNamed } from './chat-restrictions.ts'
 import { allergensFor } from './guardrails.ts'
 import { DELIVERY_FEE_PAISE, displayRupees, parseMoneyToPaise } from './money.ts'
 
@@ -756,47 +757,163 @@ const TOO_GENERAL = new Set(['veg', 'masala', 'fruit'])
 /** Foods customers also order by name, so "no paneer" may mean there is no such dish. */
 const ALSO_DISHES = new Set(['paneer', 'egg', 'prawn', 'crab', 'cheese', 'butter', 'dahi', 'ghee', 'tofu'])
 const MADE_WITH = /\b(?:(?:made|prepared|cooked|stuffed|topped|garnished) (?:with|from|of|in|using)|ingredients? (?:are|is|include)|recipe (?:has|uses|includes))\b/i
-const SAFE = /\bsafe(?:ly)?\b(?!\s+(?:jain|veg|preview|order))|\bwithout (?:any )?(?:worry|worries|concern|risk)|सुरक्षित/i
+const SAFE = /\bsafe(?:ly)?\b(?!\s+(?:jain|veg|preview|order|deliver\S*|payment|packag\S*))|\bwithout (?:any )?(?:worry|worries|concern|risk)|\bharmless\b|\bnot (?:unsafe|harmful|dangerous)\b|\b(?:poses?|is|there['’]?s?) (?:is )?(?:no|zero) (?:risk|danger|threat)\b|\bbe-?fikr\b|\bsurakshit\b|\bbina (?:kisi )?(?:chinta|dar|tension|fikr)\b|सुरक्षित|बेफ़?िक्र|बेफ़िक्र|निश्चिंत|बिना (?:किसी )?(?:चिंता|डर|फ़िक्र|फिक्र)/i
 const REASSURES = /\b(?:fine|okay|ok|good|great|suitable|perfect|works?|fits?|match(?:es)?|suits?)\b[^.!?]*\ballerg|\ballerg\w*[- ](?:friendly|safe)|\b(?:none|free) of (?:your|the)\b[^.!?]*\ballerg|\bavoids? (?:all )?your\b[^.!?]*\ballerg|\bno allergens?\b/i
+/** Comfort about the allergy itself: "don't worry about your allergy", "you can eat this despite it". */
+const COMFORTS = [
+  /\bhypo-?allergenic\b/i,
+  /\b(?:don['’]t|do not|no need to|nothing to|never) worry\b[^.!?]*\ballerg|\brest assured\b[^.!?]*\ballerg|\ballerg[^.!?]*\b(?:don['’]t|no need to|nothing to) worry\b/i,
+  /\ballerg\w*(?:\s+\S+)? (?:is|are|will be|won['’]t be|has been|have been|isn['’]t|aren['’]t|has|have)\b[^.!?]{0,20}\b(?:problem|issue|concern|taken care|covered|handled|sorted|respected|accounted for|considered)\b/i,
+  /\b(?:no|zero|without(?: any)?) (?:risk|danger|threat|problem|issue|concern|chance)s?\b[^.!?]*\b(?:allerg|react)/i,
+  /\bcan\b[^.!?]{0,30}\b(?:eat|have|enjoy|order|try)\b[^.!?]*\b(?:with|despite|even with)\b[^.!?]*\ballerg/i,
+  /\b(?:respects?|meets?|accommodates?|honou?rs?|follows?|caters? (?:to|for)|compatible with|matches|given|considering)\b[^.!?]{0,25}\ballerg\w*\b(?!\s*,\s*(?:i|which|do|would)\b)/i,
+  /\ballerg[^.!?]{0,20}(?:\?\s*)?\b(?:no problem|no issue|no worries|won['’]t (?:act|flare)|will not (?:act|flare))/i,
+  /(?:n['’]t|\bnot) (?:be |cause )?(?:a |any )?(?:problem|issue|trouble|concern)s?\b[^.!?]*\ballerg/i,
+  /\b(?:no|zero|without) cross[- ]?contamination\b/i,
+  /(?:isse|इससे)\s[^.!?।]*(?:problem|dikkat|pareshani|nuksan|दिक्कत|परेशानी|नुकसान|समस्या)\s+(?:nahi+n?|nhi|नहीं)/i,
+  /(?:allergy|एलर्जी)(?:\s+\S+){0,2}\s+(?:theek|thik|sahi|ठीक|सही)(?!\s+(?:nahi|नहीं))/i,
+  /(?:allergy|allergic reaction|reaction|एलर्जी|रिएक्शन)\s+(?:bhi |भी )?(?:nahi+n?|nhi|नहीं)\s+(?:ho[gt]|kar|हो[गत]|कर)/i,
+]
+/** "It won't trigger your allergy", "you will not have a reaction". */
+const NO_REACTION = /(?:n['’]t|\bnot|\bnever|\bno|\bwithout)\b[^.!?,;]{0,30}\b(?:trigger|caus|react|harm|hurt|affect|bother|set off|aggravat)/i
 /** "I can't say it is safe" and "not safe for you" promise nothing. */
-const DOUBTS = /(?:n['’]t|\b(?:not|never|cannot|unable))\b[^.!?;]{0,40}\b(?:safe|suitable|fine|good|okay)\b|\bunsafe\b/i
-const LABELLED = /\b(?:list|label|mention)/i
+const DOUBTS = /(?:n['’]t|\b(?:not|never|cannot|unable))\b(?:\s+(?!(?:and|so|but|because|worry)\b)[\p{L}'’]+){0,6}?\s+(?:safe|suitable|fine|good|okay)\b|\bunsafe\b(?<!\bnot unsafe)|(?:safe|surakshit|theek|thik|सुरक्षित|ठीक)\s+(?:nahi+n?|nhi|नहीं)/iu
+/** What someone says they cannot tell is no claim, up to the end of that clause. */
+const CANNOT_TELL = /(?:\bcan(?:['’]t|not)|\bcouldn['’]t|\bunable to|\bnot able to|\bdon['’]t|\bdo not|\bdoesn['’]t|\bdoes not|\bno way to)\s+(?:\p{L}+\s+)?(?:say|promise|guarantee|confirm|know|sure|tell|rule|show|check|verify|prove|be sure|be certain)\b[^,;.!?]*|\bwhether\b[^,;.!?]*|(?:nahi+n?|nhi|नहीं)\s+(?:keh?|kah|bata|bol|check|jaan|pata|कह|बता|बोल|जान|पता)[^,;.!?।]*|(?:pata|check|पता|चेक)\s+(?:nahi+n?|नहीं)[^,;.!?।]*/giu
+/** "No peanut-free desserts found" says there are none, not that one is. */
+const NONE_SUCH = /(?:\b(?:no|not|never|none of (?:these|them|the \p{L}+) (?:are|is))|n['’]t)\s+(?:(?!(?:is|are|it|its|it['’]s|this|these|they|that|worry|worries)\s)\p{L}+\s+){0,3}?\p{L}+[- ]free\b/giu
+/** A fact about the labels. "The listed dishes" is only a way to point at them. */
+const LABELLED = /\b(?:list|label|mention)\w*(?!\w|\s+(?:dish|option|item|above|below))|लिस्ट|लेबल|दर्ज/i
+const FILLS = String.raw`(?:(?:any|all|added|extra|other|such|major|obvious|hidden|actual|common|known|listed|traces?|signs?|hints?|bits?|single|of|the|even|a|your|kisi|koi|किसी|कोई)\s+)*`
+const FOOD = String.raw`(tree\s+nuts?|sea\s*food|[\p{L}\p{M}]+)`
+const NOT_A_DISH = String.raw`(?!\s+(?:dish|option|item|biryani|curry|masala))`
+const NO = String.raw`(?:nahi+n?|nhi|नहीं)`
+/** Ways to say a food is not in a dish. The first group is the food. */
+const ABSENT = [
+  String.raw`${FOOD}(?:s|es)? (?:(?:is|are|was|were) (?:not|never)|isn['’]t|aren['’]t) (?:used|present|included|added|there|in|found|part of|an ingredient|nowhere|anywhere)\b`,
+  String.raw`${FOOD} (?:is|are) nowhere\b`,
+  String.raw`${FOOD}(?:s|es)? (?:is|are) (?:absent|missing|left out|avoided|excluded)\b`,
+  String.raw`${FOOD}\s+(?:bilkul |बिल्कुल )?${NO}(?![\p{L}\p{M}])`,
+  String.raw`(?:n['’]t|\bnot|\bnever) find\s+(?:any\s+)?${FOOD}${NOT_A_DISH}`,
+  String.raw`\b(?:no|zero|0|not (?:a|any|one|even a)|(?:is|are)n['’]t (?:any|a)|without|nahi|minus|lacks?|lacking|devoid of|bina|बिना)\s+${FILLS}${FOOD}${NOT_A_DISH}`,
+  String.raw`बिना\s+${FILLS}${FOOD}`,
+  String.raw`(?:\bnot|\bnever|n['’]t)\s+(?:have|has|had|got|contains?|includes?|involves?|uses?)\s+(?:got\s+)?${FILLS}${FOOD}${NOT_A_DISH}`,
+  String.raw`\bkeeps? (?:the |any )?${FOOD} (?:out|away)\b`,
+  String.raw`\b(?:none|neither|nothing|nobody|not (?:one|any|a single))\b[^.!?;]*?\b(?:have|has|having|contains?|containing|includes?|uses?|with)\s+${FILLS}${FOOD}${NOT_A_DISH}`,
+  // The dish or the kitchen does it. "I'll avoid peanuts" and "you asked to avoid peanuts" are not about the food.
+  String.raw`(?<=[\p{L}\p{N}]\s+)(?<!\b(?:i|we|you|to|will|i['’]ll|we['’]ll|i['’]ve|should|must|can|please|let me|i also|always|and i)\s+)(?:avoids?|skips?|excludes?|leaves? out|omits?|steers? clear of|keeps? out)\s+${FILLS}${FOOD}${NOT_A_DISH}`,
+  String.raw`${FOOD}\s*[:?]\s*(?:none|no|zero|0|nahi)\b`,
+].map((pattern) => new RegExp(pattern, 'giu'))
+/** "Peanut-free" is never on a label, so it is a claim even next to the word "listed". */
+const FREE_OF = [
+  String.raw`${FOOD}[- ](?:free|less|फ़?्री)(?![\p{L}\p{M}])`,
+  String.raw`\bfree (?:of|from)\s+${FILLS}${FOOD}`,
+  String.raw`${FOOD}(?:\s+(?:se|से))?\s+(?:mukt|rahit|मुक्त|रहित)(?![\p{L}\p{M}])`,
+].map((pattern) => new RegExp(pattern, 'giu'))
+const ANY_ALLERGEN = /^(?:allerg(?:en|ens|y|ies)|एलर्जन|एलर्जेन|एलर्जी)$/iu
+const ITEM_LINE = /^\s*(?:[-•*]\s|\d+[.)]\s|\*\*)/
+const OPENING: Record<ReplyLanguage, string> = { English: 'Here are some options:', Hinglish: 'Yeh kuch options hain:', Hindi: 'ये कुछ विकल्प हैं:' }
+const CLAUSES = /(,\s+(?:(?:and|so|but)\s+)?|\s+[—–-]\s+(?:and\s+)?|;\s+|\s+(?:and|so|but|because|since)\s+)/
+
 /**
  * Takes out what the data cannot show: that food is safe or free of an allergen, and what it is made with. A
- * missing label is not proof, and there are no recipes. The dish and price on the same line stay.
+ * missing label is not proof, and there are no recipes. A sentence that says so goes as a whole, because cutting
+ * words out of it leaves half a sentence. Only what was added at its very end, in brackets, or in a list line can
+ * go alone, so that the dish and its price stay.
  */
 export function withoutUnprovenClaims(reply: string, message: string, avoids: string[]): { text: string; safety: boolean; recipe: boolean } {
-  const aboutAllergy = avoids.length > 0 || ASKS_CONTENTS.test(message)
+  const asksContents = ASKS_CONTENTS.test(message)
+  const aboutAllergy = avoids.length > 0 || asksContents
   let [safety, recipe] = [false, false]
-  const freeOf = (part: string) => !LABELLED.test(part) && [
-    ...part.matchAll(/([\p{L}\p{M}]+)(?:s|es)? (?:(?:is|are|was) (?:not|never)|isn['’]t|aren['’]t) (?:used|present|included|added|there|in)\b/giu),
-    ...part.matchAll(/([\p{L}\p{M}]+)\s+(?:nahi+n?|nhi|नहीं)(?![\p{L}\p{M}])/giu),
-    ...part.matchAll(/(?:n['’]t|\bnot|\bnever) find\s+(?:any\s+)?(\p{L}+)(?!\s+(?:dish|option|item|biryani|curry|masala))/giu),
-    ...part.matchAll(/(\p{L}+)[- ]free\b/giu),
-    ...part.matchAll(/\bfree (?:of|from)\s+(?:(?:any|all|traces?|of|the)\s+)*(\p{L}+)/giu),
-    ...part.matchAll(/\b(?:no|zero|without|nahi)\s+(?:(?:any|added|traces?|of)\s+)*(\p{L}+)(?!\s+(?:dish|option|item|biryani|curry|masala))/giu),
-    ...part.matchAll(/(?:\bnot|n['’]t)\s+(?:have|contain|include|use)\s+(?:(?:any|added|traces?|of)\s+)*(\p{L}+)(?!\s+(?:dish|option|item|biryani|curry|masala))/giu),
-  ].some(([, word]) => {
-    const allergens = allergensFor(word!)
-    return allergens !== null && (!ALSO_DISHES.has(word!.toLowerCase().replace(/s$/, '')) || allergens.some((allergen) => avoids.includes(allergen)) || ASKS_CONTENTS.test(message))
-  })
-  const vouches = (part: string) => freeOf(part) || (!LABELLED.test(part) && !DOUBTS.test(part) && (/allerg/i.test(part) ? SAFE.test(part) || REASSURES.test(part) : aboutAllergy && SAFE.test(part)))
+  const isFood = (word: string) => {
+    if (ANY_ALLERGEN.test(word)) return true
+    const allergens = allergensNamed(word)
+    return allergens !== null && (!ALSO_DISHES.has(word.toLowerCase().replace(/s$/, '')) || allergens.some((allergen) => avoids.includes(allergen)) || asksContents)
+  }
+  const names = (part: string, patterns: RegExp[]) => patterns.some((pattern) => [...part.matchAll(pattern)].some((match) => isFood(match[1]!)))
+  const vouches = (whole: string) => {
+    const part = whole.replace(CANNOT_TELL, ' ').replace(NONE_SUCH, ' ')
+    if (names(part, FREE_OF) || (!LABELLED.test(part) && names(part, ABSENT)) || COMFORTS.some((pattern) => pattern.test(part))) return true
+    const aboutIt = /allerg|एलर्जी/i.test(part)
+    if (NO_REACTION.test(part) && (/allerg|\breact/i.test(part) || (aboutAllergy && /\b(?:harm|hurt|affect|bother|trigger)\w* (?:you|your)\b/i.test(part)))) return true
+    if (DOUBTS.test(part)) return false
+    return (SAFE.test(part) && (aboutIt || aboutAllergy)) || (aboutIt && !LABELLED.test(part) && REASSURES.test(part))
+  }
   const wrong = (part: string) => {
     const [unsafe, invented] = [vouches(part), MADE_WITH.test(part)]
     if (unsafe) safety = true
     if (invented) recipe = true
     return unsafe || invented
   }
-  const text = reply.split('\n').flatMap((line) => {
-    const kept = line.split(/(?<=[.!?।][)*_"']*)\s+/).flatMap((sentence) => {
+  const justFoods = (part: string) => part.split(/\s*(?:,|&|\band\b|\bor\b)\s*/i).every((word) => allergensNamed(word.replace(/[^\p{L}\p{M} ]/gu, '').trim()) !== null)
+  /** Drops the parts that promise something, with the rest of a list of foods: "free of peanuts, dairy and soy". */
+  const cleanParts = (parts: string[], separators: string[]): string => {
+    let [out, dropped] = ['', false]
+    parts.forEach((part, i) => {
+      if (dropped && justFoods(part)) return
+      // "peanut-free and mild" keeps "mild".
+      const pieces = part.split(/\s+(?:and|&)\s+/)
+      const kept = !wrong(part) ? part : pieces.length > 1 ? pieces.filter((piece) => !wrong(piece) && !justFoods(piece)).join(' and ') : ''
+      dropped = kept !== part
+      if (kept) out += (out && separators[i - 1] ? separators[i - 1]! : '') + kept
+    })
+    return out
+  }
+  const withoutBrackets = (text: string) => text.replace(/\s*\(([^()]*)\)/g, (whole, inside: string) => {
+    if (!wrong(inside)) return whole
+    const kept = cleanParts(inside.split(/,\s+/), inside.match(/,\s+/g) ?? [])
+    return kept ? ` (${kept})` : ''
+  })
+  const ended = (text: string, like: string) => {
+    const [clean, end] = [text.replace(/[\s,;—–-]+$/, ''), /[.!?।]$/.exec(like)?.[0] ?? '']
+    return end && !/[.!?।]$/.test(clean) ? clean + end : clean
+  }
+  const listLine = (line: string): string => {
+    const body = withoutBrackets(line)
+    if (!wrong(body)) return body
+    const pieces = body.split(/(,\s+(?:and\s+)?|\s+[—–-]\s+|;\s+)/)
+    let first = pieces[0]!
+    if (wrong(first)) first = first.replace(/[\p{L}\p{M}]+[- ]free\s+(?=\*{0,2}\p{Lu})/gu, '')
+    if (wrong(first)) first = first.replace(/\s+(?:(?:which|that|and|it)\s+)?(?:is|are|has|have|comes?|with|without|contains?|made)\b.*$/i, '')
+    if (wrong(first) || !/\p{L}/u.test(first)) return ''
+    const rest = cleanParts(pieces.filter((_, i) => i > 0 && i % 2 === 0), pieces.filter((_, i) => i > 1 && i % 2 === 1))
+    return ended(rest ? first + pieces[1]! + rest : first, line)
+  }
+  const withPrice = (sentence: string): string => {
+    const relative = withoutBrackets(sentence).replace(/,\s+(?:which|who)\s+[^,]*,/gi, (clause) => (wrong(clause) ? '' : clause))
+    if (!wrong(relative)) return ended(relative, sentence)
+    const clauses = relative.split(CLAUSES)
+    let head = clauses[0]!
+    for (let i = 1; i < clauses.length && !wrong(head + clauses[i]! + clauses[i + 1]!); i += 2) head += clauses[i]! + clauses[i + 1]!
+    // What is left must hold every amount, end at one, and not wait for a second half.
+    const whole = amountsIn(head).length === amountsIn(sentence).length && /(?:₹|Rs\.?|INR)\s?[\d,.]+(?:\s+(?:each|only|total|in all|before delivery|plus delivery|per \p{L}+|for (?:one|two)))?[*_)]*$/iu.test(head) &&
+      !/^\W*(?:at|for|under|with|from|in|if|when|since|because|while|as|although|though)\b/i.test(head)
+    return whole && !wrong(head) ? ended(head, sentence) : ''
+  }
+  /** "Kadai Paneer and Dal are both veg and avoid peanuts" is still a whole sentence up to "veg". */
+  const withLabel = (sentence: string): string => {
+    const head = /^(.*\b(?:is|are) (?:both |all )?(?:veg|vegetarian|non-veg|jain|mild|medium|spicy|open|available)),?\s+(?:and|so)\s+(?:(?:it|they|both|all)\s+)?(?:is|are|has|have|avoids?|contains?|comes?|does|do|will|won['’]t|don['’]t|doesn['’]t|never|leaves?|excludes?|skips?|safe)\b/iu.exec(sentence)?.[1] ?? ''
+    return head && !wrong(head) ? ended(head, sentence) : ''
+  }
+  const lines = reply.split('\n')
+  const text = lines.flatMap((line, at) => {
+    if (ITEM_LINE.test(line) && !/:[*_]*\s*$/.test(line)) {
+      if (!wrong(line)) return [line]
+      const kept = listLine(line)
+      if (kept) return [kept]
+    }
+    const sentences = line.split(/(?<=[.!?।][)*_"']*)\s+/)
+    const kept = sentences.flatMap((sentence, i) => {
+      // "Any peanuts? None."
+      const answers = (question: string | undefined, answer: string | undefined) => aboutAllergy && !!question && !!answer && question.length < 50 && /\?\W*$/.test(question) && /^\W*(?:(?:none|no|nope|zero|not at all|nahi)\b[^,]{0,12}$|(?:no|not a|zero) (?:problem|issue|worr)|all (?:good|clear|fine)\b|covered\b|sorted\b|you['’]re (?:covered|fine|good|safe)\b)/i.test(answer) && question.split(/[^\p{L}\p{M}]+/u).some((word) => word && isFood(word))
+      if (answers(sentence, sentences[i + 1]) || answers(sentences[i - 1], sentence)) { safety = true; return [] }
       if (!wrong(sentence)) return [sentence]
-      if (amountsIn(sentence).length === 0) return []
-      const trimmed = sentence.replace(/\s*\(([^()]*)\)/g, (whole, inside: string) => (wrong(inside) ? '' : whole))
-      const clauses = trimmed.split(/(,\s+(?:and |so )?|\s+[—–-]\s+|;\s+|\s+(?:and|so)\s+)/)
-      let out = clauses[0]!
-      if (wrong(out)) return []
-      for (let i = 1; i < clauses.length; i += 2) if (!wrong(clauses[i + 1]!)) out += clauses[i]! + clauses[i + 1]!
-      return [/[.!?।]$/.test(sentence) && !/[.!?।]$/.test(out) ? `${out}${sentence.at(-1)}` : out]
+      if (/:[*_]*\s*$/.test(sentence)) {
+        const next = lines.slice(at + 1).find((other) => other.trim() !== '')
+        return next && (ITEM_LINE.test(next) || amountsIn(next).length > 0) ? [OPENING[replyLanguage(message)]] : []
+      }
+      const rest = amountsIn(sentence).length > 0 ? withPrice(sentence) : withLabel(sentence)
+      return rest ? [rest] : []
     }).join(' ')
     return /[\p{L}\p{N}]/u.test(kept) || line.trim() === '' ? [kept] : []
   }).join('\n').replace(/\n{3,}/g, '\n\n').trim()

@@ -1,9 +1,10 @@
 import { backend } from '../api.js'
+import { replaceCart } from '../cart-actions.js'
 import { onOrderUpdate, onReconnect } from '../live.js'
 import { bill, emptyState, errorState, icons, orderItems, skeletons } from '../components.js'
 import { busy, html, onActions, openDialog, paint, toast } from '../dom.js'
-import { dishParts, orderNumber, plural, rupees, STATUS, time, when } from '../format.js'
-import { setCart, store } from '../store.js'
+import { dishParts, orderNumber, rupees, STATUS, time, when } from '../format.js'
+import { store } from '../store.js'
 
 const JOURNEY = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']
 const ACTIVE = new Set(['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY'])
@@ -49,6 +50,8 @@ function orderDetail(root, id, isNew) {
   let data = null
   let error = null
   let lastDrawn = ''
+  /** Why "Order again" did not work. Stays on the page until the next try. */
+  let againProblem = null
 
   function timeline({ order, history }) {
     const reached = new Map(history.map((h) => [h.toStatus, h]))
@@ -76,10 +79,17 @@ function orderDetail(root, id, isNew) {
       <p class="muted small">${simulated ? 'This is a demo: progress is simulated, not reported by a real kitchen or courier.' : ACTIVE.has(order.status) ? 'Updates here by itself. This shows order progress, not a courier’s location.' : ''}</p>
       <div class="actions">${order.canCancel && html`<button class="btn secondary" data-action="cancel">Cancel order</button>`}
         ${!ACTIVE.has(order.status) && html`<button class="btn" data-action="again">Order again</button>`}
-        <a class="btn secondary" href="#/genie">Ask Genie about this</a></div></div>
+        <a class="btn secondary" href="#/genie">Ask Genie about this</a></div>
+      ${againProblem && html`<div class="note warn again-problem" role="alert" data-again-error><p>${againProblem.text}</p>${againProblem.retry
+        ? html`<button class="btn secondary" data-action="again">Try again</button>` : html`<a class="btn secondary" href="#/restaurant/${order.restaurantId}">See the menu</a>`}</div>`}</div>
       <aside class="side">${bill({ ...order, title: 'Receipt', note: `Confirmed by you, ${when(order.createdAt)}`, items: orderItems(order), footer: html`
         <div class="bill-row"><span><small>Delivering to</small>${order.deliveryAddress}, ${order.deliveryCity}</span></div>
         ${order.deliveryInstructions && html`<div class="bill-row"><span><small>Note</small>${order.deliveryInstructions}</span></div>`}` })}</aside></div>`)
+  }
+  function showAgainProblem(text, retry) {
+    againProblem = { text, retry }
+    draw()
+    root.querySelector('[data-again-error] .btn')?.focus()
   }
   async function load() {
     try {
@@ -116,18 +126,21 @@ function orderDetail(root, id, isNew) {
           const choice = await openDialog(html`<h2>Replace your cart?</h2><p>Your current dishes will be removed.</p><div class="dialog-actions">
             <button class="btn" data-action="close" data-value="yes">Replace it</button><button class="btn secondary" data-action="close">Keep my cart</button></div>`)
           if (choice !== 'yes') return
-          setCart(await backend.clearCart())
         }
-        let missed = 0
-        for (const item of order.items) {
-          try { setCart(await backend.addToCart(order.restaurantId, item.dishId, item.quantity)) } catch (failure) {
-            if (failure.code === 'RESTAURANT_CLOSED') throw failure
-            missed += 1
-          }
-        }
-        if (missed) toast(`${plural(missed, 'dish', 'dishes')} couldn’t be added: no longer available or no longer fits you.`)
+        const refused = await replaceCart(order.restaurantId, order.items)
+        if (!root.isConnected) return
+        const why = 'no longer available, or not a fit for your saved preferences or what you told Genie'
+        if (refused.length === order.items.length) return showAgainProblem(`These dishes can’t be added now: ${why}. Your cart is as it was.`, false)
+        // Changing the page hides any message, so this one waits for the cart to open.
+        if (refused.length) addEventListener('hashchange', () => toast(`Not added: ${refused.map((item) => item.dishName).join(', ')} (${why}).`), { once: true })
         location.hash = '#/cart'
-      } catch (failure) { toast(failure.message) }
+      } catch (failure) {
+        // Below 500 the server wrote the reason for the customer, such as a closed restaurant.
+        const reason = failure.status >= 500 ? '' : ` ${failure.message}`
+        const text = `We couldn’t fill your cart.${reason} ${failure.cartKept ? 'Your cart is as it was.' : 'We couldn’t put your earlier cart back either, so please check it.'}`
+        if (root.isConnected) showAgainProblem(text, true)
+        else toast(text)
+      }
     }),
   })]
   return () => stops.forEach((stop) => stop())

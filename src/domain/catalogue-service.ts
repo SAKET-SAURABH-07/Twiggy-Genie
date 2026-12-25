@@ -195,10 +195,12 @@ function dishMatches(name: string, tokens: string[]): boolean {
 
 const dishBaseName = (name: string) => name.replace(/ \((Regular|Large|Special|Combo)\)$/, '')
 
-/** Best rated first, one option of each distinct dish before repeating a dish in another size. */
-function pickRepresentativeDishes(rows: DishRow[], limit: number): DishRow[] {
+/** Best rated (or cheapest) first, one option of each distinct dish before repeating a dish in another size. */
+function pickRepresentativeDishes(rows: DishRow[], limit: number, cheapestFirst: boolean): DishRow[] {
+  const byRating = (a: DishRow, b: DishRow) => Number(b.rating) - Number(a.rating)
+  const byPrice = (a: DishRow, b: DishRow) => Number(a.price) - Number(b.price)
   const ranked = [...rows].sort(
-    (a, b) => Number(b.rating) - Number(a.rating) || Number(a.price) - Number(b.price) || a.id.localeCompare(b.id),
+    (a, b) => (cheapestFirst ? byPrice(a, b) || byRating(a, b) : byRating(a, b) || byPrice(a, b)) || a.id.localeCompare(b.id),
   )
   const seen = new Set<string>()
   const distinct: DishRow[] = []
@@ -361,7 +363,7 @@ export async function searchRestaurants(
 
     const dto = toRestaurantDto(row, now, origin, Math.min(...candidates.map((dish) => dish.prepMinutes)))
     if (query.openNow !== undefined && dto.isOrderable !== query.openNow) continue
-    dto.matchingDishes = pickRepresentativeDishes(candidates, hasSearchTerm ? 5 : 3).map((dish) => {
+    dto.matchingDishes = pickRepresentativeDishes(candidates, hasSearchTerm ? 5 : 3, query.sort === 'price_low').map((dish) => {
       const { restaurantId: _restaurantId, ...rest } = toDishDto(dish, travelMinutes)
       return rest
     })
@@ -412,7 +414,8 @@ function sortRestaurants(list: RestaurantDto[], sort: RestaurantSort, foundByNam
     recommended: (a, b) => Number(foundByNameOnly.has(a.id)) - Number(foundByNameOnly.has(b.id)) || rating(a, b),
     rating,
     eta: (a, b) => (a.estimatedEtaMinutes ?? 0) - (b.estimatedEtaMinutes ?? 0),
-    price_low: (a, b) => a.priceBand - b.priceBand || rating(a, b),
+    // With this order the cheapest matching dish is always the first one listed.
+    price_low: (a, b) => (a.matchingDishes?.[0]?.pricePaise ?? 0) - (b.matchingDishes?.[0]?.pricePaise ?? 0) || rating(a, b),
     name: (a, b) => a.name.localeCompare(b.name),
   }
   // Closed restaurants can be read about but not ordered from, so they never lead the list.

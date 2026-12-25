@@ -22,6 +22,13 @@
 - A returning customer was not told that a claimed order had not been placed.
 - A dish the city does not have now comes with real alternatives.
 - `clear_cart` ignored unknown fields; `cancel_order` failed without a reason.
+- "Lowest price" sorted restaurants by price band. It now goes by the cheapest matching dish, which is also listed first.
+- Genie could show an "Add" card for a dish its reply never offered. Dish, restaurant and price must now belong to the same written option.
+- A failed "Order again" emptied the cart and said nothing. The earlier cart is kept, and the order page explains and offers a retry.
+- Two options of one dish could share a label; they now carry the recorded fact that differs. The Genie message box has its own row on phones.
+- Many clear allergy statements restricted nothing ("peanuts could kill me", "leave out peanuts", "मुझे दूध नहीं पचता"). Unclear ones now apply too, and Genie asks about them.
+- Promises such as "none of these have peanuts" reached the customer, and taking others out left half sentences.
+- Screens said "Fits your preferences" and blamed the saved profile for something only said in chat.
 
 ### Changed for API users
 - Unknown fields on the MCP ordering tools are refused with `UNKNOWN_FIELD`.

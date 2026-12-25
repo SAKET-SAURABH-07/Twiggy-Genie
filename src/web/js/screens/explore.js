@@ -1,6 +1,6 @@
 import { backend } from '../api.js'
 import { addDish } from '../cart-actions.js'
-import { errorState, foodMark, skeletons } from '../components.js'
+import { errorState, foodMark, skeletons, uncheckedNote } from '../components.js'
 import { busy, html, onActions, openDialog, paint } from '../dom.js'
 import { ALLERGENS, DIET_SHORT, dishParts, openText, plural, rupees } from '../format.js'
 import { dishPhoto, photo, restaurantPhoto } from '../photos.js'
@@ -44,7 +44,7 @@ export function explore(root) {
         <button class="btn">Search</button></form>
       <p>Not sure yet? <a href="#/genie">Describe it to Genie</a></p></div></section>
     <div class="page">
-      <p class="fits"><span>Showing food that fits you: <b>${fits}</b></span><a href="#/account">Change preferences</a></p>
+      <p class="fits"><span>Your saved preferences: <b>${fits}</b>. Anything you told Genie to avoid is left out too.</span><a href="#/account">Change preferences</a></p>
       <div data-now></div>
       <div class="cravings" data-cravings></div>
       <div data-results aria-live="polite"></div>
@@ -69,9 +69,10 @@ export function explore(root) {
         ${chip(filters.openNow, 'open', 'Open now')}${chip(filters.minRating === '4', 'rated', 'Rated 4.0+')}
         ${profile.dietaryPreference !== 'veg' && profile.dietaryPreference !== 'jain' && chip(filters.vegOnly, 'veg', 'Veg dishes')}
         ${chip(filters.maxDishPrice || filters.maxEtaMinutes || filters.sort !== 'recommended', 'more', 'Price, time and order')}</div></div>
+      ${uncheckedNote(result?.restrictionNotice)}
       ${error ? errorState(error) : !result ? skeletons(6, 'cards') : list.length === 0
         ? html`<div class="empty"><h2>Nothing matches that here</h2>
-            <p>${result.closedMatches?.length ? `${result.closedMatches[0].name} is closed right now.` : `No dish in ${profile.city} fits this search and your saved preferences.`}</p>
+            <p>${result.closedMatches?.length ? `${result.closedMatches[0].name} is closed right now.` : `No dish in ${profile.city} fits this search, your saved preferences and what you told Genie.`}</p>
             <button class="btn" data-action="reset">Clear search and filters</button><a class="btn secondary" href="#/genie">Ask Genie for ideas</a></div>`
         : html`<ul class="cards">${list.map(card)}</ul>
             <p class="muted centre">Showing ${list.length} of ${plural(result.total, 'restaurant')}</p>
@@ -149,7 +150,7 @@ export function explore(root) {
         <fieldset class="choices"><legend>Dish price</legend>${pick('maxDishPrice', '', 'Any')}${pick('maxDishPrice', '150', 'Under ₹150')}${pick('maxDishPrice', '300', 'Under ₹300')}</fieldset>
         <fieldset class="choices"><legend>Delivery time</legend>${pick('maxEtaMinutes', '', 'Any')}${pick('maxEtaMinutes', '30', 'Within 30 min')}${pick('maxEtaMinutes', '45', 'Within 45 min')}</fieldset>
         <fieldset class="choices"><legend>Sort by</legend>${Object.entries(SORTS).map(([value, label]) => pick('sort', value, label))}</fieldset>
-        <p class="muted small">Your saved diet and allergens always apply.</p><button class="btn wide">Show restaurants</button></form>`, {
+        <p class="muted small">Your saved diet and allergens always apply, and so does what you told Genie to avoid.</p><button class="btn wide">Show restaurants</button></form>`, {
         className: 'sheet',
         actions: { apply: (form) => { Object.assign(filters, Object.fromEntries(new FormData(form))); form.closest('dialog').close(); load() } },
       })

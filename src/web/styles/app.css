@@ -162,7 +162,8 @@ a.card:hover { background: var(--raised); }
 .suggestion .ph { width: 104px; height: 96px; flex: none; }
 .suggestion b { font: 400 18px/1.25 var(--display); padding-top: 6px; }
 .suggestion small { display: block; color: var(--muted); padding-bottom: 6px; }
-.reply .note { display: grid; gap: 12px; justify-items: start; }
+.reply .note, .again-problem { display: grid; gap: 12px; justify-items: start; }
+.again-problem { margin-top: 18px; }
 .intro { padding-top: 7vh; display: grid; gap: 14px; }
 .intro h2 { font-size: clamp(32px, 4vw, 44px); }
 .starters { display: grid; gap: 10px; justify-items: start; margin-top: 10px; }
@@ -173,6 +174,13 @@ a.card:hover { background: var(--raised); }
 .mic { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 8px; color: var(--muted); }
 .mic:hover { color: var(--ivory); }
 .mic[aria-pressed=true] { background: var(--amber); color: var(--page); }
+
+/* With voice there are three buttons, too many to sit beside the message on a phone: it gets its own row. */
+@media (max-width: 480px) {
+  .composer:has(.mic:not([hidden])) { flex-wrap: wrap; }
+  .composer:has(.mic:not([hidden])) textarea { flex-basis: 100%; }
+  .composer:has(.mic:not([hidden])) [data-send] { margin-left: auto; }
+}
 
 /* Always-visible cart beside the chat; a strip above the composer on small screens */
 .live-cart { overflow: auto; padding: 24px 22px; border-left: 1px solid var(--line); }

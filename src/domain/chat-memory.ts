@@ -8,22 +8,23 @@ import { isSupportedDiet, normalizeSupportedAllergens, tightenDiet, type Dietary
 import { updateProfile } from './profile-service.ts'
 
 /**
- * The two things a customer can change about what Genie remembers, each by one fixed question and a clear
- * yes in the very next message:
+ * The things a customer can change about what Genie remembers, each by one fixed question and a clear
+ * answer in the very next message:
  *
  * - saving their own allergy or stricter diet to the profile;
- * - ending a restriction they gave in chat. A saved one can only be changed in the profile.
+ * - ending a restriction they gave in chat. A saved one can only be changed in the profile;
+ * - settling wording that was not clear. It restricts from the start: yes keeps it, only a plain no lifts it.
  *
  * It is all code. The model never sees these answers, cannot ask these questions and cannot write the
  * markers. A yes here never places an order, and a yes to an order never lands here.
  */
 type ToSave = { allergens: string[]; diet: DietaryPreference | null }
-export type MemoryMarker = { awaitingSave: ToSave } | { awaitingDrop: string[] } | { dropped: string[] }
+export type MemoryMarker = { awaitingSave: ToSave } | { awaitingDrop: string[] } | { awaitingAvoid: string[] } | { dropped: string[] }
 export type MemoryReply = {
   reply: string
   asks: boolean
   /** Stored with the reply. `restriction_dropped` is what `combineRestrictions` acts on. */
-  call: { name: 'profile_question' | 'profile_saved' | 'restriction_question' | 'restriction_dropped'; summary: string } & Partial<Record<'awaitingSave' | 'awaitingDrop' | 'dropped', unknown>>
+  call: { name: 'profile_question' | 'profile_saved' | 'restriction_question' | 'restriction_dropped'; summary: string } & Partial<Record<'awaitingSave' | 'awaitingDrop' | 'awaitingAvoid' | 'dropped', unknown>>
 }
 type Stored = { role: string; content: string; toolCalls?: unknown }
 type Saved = { dietaryPreference: string; allergens: string[] }
@@ -33,7 +34,7 @@ const UNNAMED = 'unspecified'
 const shown = (name: string) => name.replace(/_/g, ' ')
 const list = (names: string[], and = 'and') => names.map(shown).join(', ').replace(/, ([^,]*)$/, ` ${and} $1`)
 
-const markersOf = (toolCalls: unknown) => (Array.isArray(toolCalls) ? toolCalls : []) as Array<{ awaitingSave?: ToSave; awaitingDrop?: string[]; awaitingYes?: AwaitingYes } | null>
+const markersOf = (toolCalls: unknown) => (Array.isArray(toolCalls) ? toolCalls : []) as Array<{ awaitingSave?: ToSave; awaitingDrop?: string[]; awaitingAvoid?: string[]; awaitingYes?: AwaitingYes } | null>
 
 /** The customer's own supported allergies and stricter diet that the profile does not have yet. */
 function ownToSave(statements: Statement[], saved: Saved): ToSave {
@@ -100,10 +101,23 @@ export async function settleMemory(input: {
 
   const pendingSave = markers.flatMap((call) => call?.awaitingSave ?? []).at(-1)
   const pendingDrop = markers.flatMap((call) => (call?.awaitingDrop ? [call.awaitingDrop] : [])).at(-1)
+  const pendingAvoid = markers.flatMap((call) => call?.awaitingAvoid ?? [])
+  const no = /^\s*(?:no|nope|nah|nahi|nahin|नहीं)(?:[\s,]+(?:thanks|thank you|please|don['’]?t|ji))*[\s.!।]*$/i.test(message)
+  if (pendingAvoid.length > 0) {
+    // Never something they also said clearly, or that the profile has.
+    const open = pendingAvoid.filter((name) => chat.unsure.includes(name) && !saved.allergens.includes(name))
+    const saysFine = chat.newDropRequests.length > 0 && chat.newDropRequests.every((name) => open.includes(name)) && !message.includes('?')
+    if (isClearYes(message) && !namesTheOrder(message)) {
+      return { reply: say(`OK, I'll avoid ${list(pendingAvoid)} in our chat. ${what}`, `Theek hai, chat mein ${list(pendingAvoid, 'aur')} se bachunga. ${what}`), asks: true, call: { name: 'restriction_question', summary: 'Kept after your yes' } }
+    }
+    if (open.length > 0 && (no || saysFine)) {
+      const dropped = no ? open : chat.newDropRequests
+      return { reply: say(`OK, I won't leave out ${list(dropped)}. ${what}`, `Theek hai, ${list(dropped, 'aur')} nahi hataunga. ${what}`), asks: true, call: { name: 'restriction_dropped', summary: 'Not needed, you said', dropped } }
+    }
+  }
   if (pendingSave || pendingDrop) {
     const plain = pendingSave ? message.replace(/\bsave (?:it|them|that|this|kar do|kardo|karo)\b/i, 'yes') : message
     const yes = isClearYes(plain) && !namesTheOrder(message)
-    const no = /^\s*(?:no|nope|nah|nahi|nahin|नहीं)(?:[\s,]+(?:thanks|thank you|please|don['’]?t|ji))*[\s.!।]*$/i.test(message)
     if (pendingSave && yes) {
       // Only what they still say themselves, joined to what is saved now.
       const done = await db.transaction(async (tx) => {
@@ -145,6 +159,24 @@ export async function settleMemory(input: {
     }
     if (pendingDrop && no) {
       return { reply: say(`OK, nothing changes. ${what}`, `Theek hai, kuch nahi badla. ${what}`), asks: true, call: { name: 'restriction_question', summary: 'Kept' } }
+    }
+  }
+
+  // "Be careful with peanuts": left out from now on, and asked about once.
+  const foods = (unsure: boolean) => [...new Set(said.statements.flatMap((s): string[] => ((s.type === 'allergy' || s.type === 'avoid') && (s.unsure ?? false) === unsure ? [...(s.allergens ?? [s.word])] : [])))]
+  const awaitingAvoid = foods(true).filter((name) => chat.unsure.includes(name) && !saved.allergens.includes(name))
+  if (awaitingAvoid.length > 0) {
+    const clear = foods(false)
+    const unfit = await input.unfit()
+    return {
+      reply: [
+        clear.length > 0 ? say(`OK, I'll avoid ${list(clear)}.`, `Theek hai, ${list(clear, 'aur')} se bachunga.`) : '',
+        clear.length > 0 ? input.warning ?? '' : '',
+        unfit.length > 0 ? say(`${list(unfit)} in your cart can't be ordered for now.`, `Cart mein ${list(unfit, 'aur')} abhi order nahi ho sakta.`) : '',
+        say(`I'm not sure if you need to avoid ${list(awaitingAvoid)}, so I'll leave ${awaitingAvoid.length > 1 ? 'them' : 'it'} out until you tell me. Should I avoid ${list(awaitingAvoid)}?`,
+          `Mujhe pakka nahi pata ki aapko ${list(awaitingAvoid, 'aur')} se bachna hai ya nahi, isliye abhi use hata raha hoon. Kya main ${list(awaitingAvoid, 'aur')} avoid karun?`),
+      ].filter(Boolean).join(' '),
+      asks: true, call: { name: 'restriction_question', summary: 'Asked whether to avoid this', awaitingAvoid },
     }
   }
 

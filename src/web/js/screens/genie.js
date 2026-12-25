@@ -3,6 +3,7 @@ import { addDish } from '../cart-actions.js'
 import { cartBill, foodMark, icons, previewBill } from '../components.js'
 import { busy, html, onActions, paint, toast } from '../dom.js'
 import { DIET_SHORT, dishParts, hourInIndia, orderNumber, plural, rupees, spice, STATUS, time, when } from '../format.js'
+import { offeredDishes } from '../genie-options.js'
 import { streamTurn } from '../genie-stream.js'
 import { dishPhoto } from '../photos.js'
 import { onOrderUpdate, onReconnect } from '../live.js'
@@ -65,23 +66,12 @@ function richText(text) {
     : b.kind === 'text' ? html`<p>${broken(b.lines)}</p>` : '')
 }
 
-/** Real dishes from this turn's search results that the reply mentions, offered as one-tap cards. */
+/** The dishes this turn's searches returned that can be ordered now and that the reply offers, as one-tap cards. */
 function dishesInReply(turn) {
-  const best = new Map()
-  const reply = turn.text.toLowerCase()
-  for (const call of turn.calls) {
-    const list = call.name === 'search_restaurants' ? (call.result?.restaurants ?? []).flatMap((r) => (r.matchingDishes ?? []).map((d) => ({ ...d, restaurantId: r.id, restaurantName: r.name, open: r.isOrderable })))
-      : call.name === 'get_menu' ? (call.result?.items ?? []).map((d) => ({ ...d, restaurantName: call.result.restaurant.name, open: call.result.restaurant.isOrderable })) : []
-    for (const dish of list) {
-      const { dish: name, option } = dishParts(dish.name)
-      if (!dish.open || !reply.includes(name.toLowerCase()) || !reply.includes(dish.restaurantName.toLowerCase())) continue
-      // Several sizes share a name, so pick the one whose size and price Genie actually wrote.
-      const score = (option !== 'Classic' && reply.includes(dish.name.toLowerCase()) ? 1 : 0) + (reply.includes(`₹${Math.trunc(dish.pricePaise / 100)}`) ? 2 : 0)
-      const key = `${dish.restaurantId}|${name}`
-      if (score > 0 && score > (best.get(key)?.score ?? 0)) best.set(key, { dish, score })
-    }
-  }
-  return [...best.values()].map((entry) => entry.dish).slice(0, 4)
+  const returned = turn.calls.flatMap((call) =>
+    call.name === 'search_restaurants' ? (call.result?.restaurants ?? []).flatMap((r) => (r.matchingDishes ?? []).map((d) => ({ ...d, restaurantId: r.id, restaurantName: r.name, open: r.isOrderable })))
+    : call.name === 'get_menu' ? (call.result?.items ?? []).map((d) => ({ ...d, restaurantName: call.result.restaurant.name, open: call.result.restaurant.isOrderable })) : [])
+  return offeredDishes(turn.text, returned).filter((dish) => dish.open)
 }
 
 export function genie(root, { id }) {

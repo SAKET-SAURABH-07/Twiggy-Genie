@@ -22,7 +22,7 @@ import { createScriptedLlm, type ScriptContext } from '../support/scripted-llm.t
 const url = requireDatabaseUrl(process.env['TEST_DATABASE_URL'], 'TEST_DATABASE_URL')
 if (!/(?:^|[_-])test(?:$|[_-])/i.test(new URL(url).pathname.slice(1))) throw new Error('Refusing to reset a non-test database')
 
-const OPEN_ALL_DAY = sql`UPDATE restaurants SET open_hours = '00:00-23:59' WHERE open_hours = '10:00-23:00'`
+const OPEN_ALL_DAY = sql`UPDATE restaurants SET open_hours = '00:00-23:59'`
 
 let connection: ReturnType<typeof createDatabase>
 let server: ServerType
@@ -311,6 +311,118 @@ test('Genie: an allergy it cannot check gets its own question, and one it can is
   await page.context().close()
 })
 
+/** Batch 1, B-02 and B-03: a rule told to Genie is never shown as a saved preference, and no label promises that a dish fits or is safe. */
+const PEANUT_PLACE = () => {
+  const { restaurants, dishes } = loadDataset()
+  for (const place of restaurants.filter((r) => r.city === 'Hyderabad' && r.is_open)) {
+    const menu = dishes.filter((d) => d.restaurant_id === place.id)
+    const [peanut, plain] = [menu.find((d) => (d.allergens as string[]).includes('peanut')), menu.find((d) => d.allergens.length === 0)]
+    if (peanut && plain) return { place, peanut, plain }
+  }
+  throw new Error('no such restaurant')
+}
+const tellGenie = async (token: string, message: string) => { script = () => ({ text: 'Noted.' }); await api('/api/genie/chat', token, 'POST', { message }) }
+const PROMISES = /fits your preferences|food that fits you\b|\bsafe for you\b|allergen-free/i
+
+test('screens: a rule only told to Genie is not called a saved preference on Explore or a menu', async () => {
+  const { place, plain } = PEANUT_PLACE()
+  const token = await newUser()
+  await tellGenie(token, 'Peanuts could kill me.')
+  const page = await openPage(token)
+  await page.goto(`${base}#/explore`)
+  await page.locator('.cards .card').first().waitFor()
+  const fits = await page.locator('.fits').innerText()
+  assert.match(fits, /saved preferences: veg and non-veg/i)
+  assert.match(fits, /told Genie/)
+  assert.doesNotMatch(await page.locator('body').innerText(), PROMISES)
+  await page.getByRole('button', { name: 'Price, time and order' }).click()
+  assert.match(await page.locator('dialog[open]').innerText(), /saved diet and allergens.*told Genie/is)
+  await page.keyboard.press('Escape')
+  await page.getByLabel('Search a dish or restaurant').fill('zzzz')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.getByText(/fits this search, your saved preferences and what you told Genie/).waitFor()
+
+  await page.goto(`${base}#/restaurant/${place.id}`)
+  await page.getByText(/on this menu (?:is|are) left out/).waitFor()
+  assert.match(await page.locator('.note', { hasText: 'left out' }).innerText(), /saved preferences or what you told Genie/)
+  const dish = plain.name.replace(/ \((?:Regular|Large|Special|Combo)\)$/, '')
+  await page.getByRole('button', { name: `Choose ${dish}`, exact: true }).click()
+  const chooser = page.locator('dialog[open] .chooser')
+  for (let i = 0; i < 2; i++) {
+    const text = await chooser.innerText()
+    assert.doesNotMatch(text, PROMISES)
+    assert.match(text, /(?:No listed allergens|Contains [a-z, ]+)\. .*ask the restaurant/i)
+    await page.getByRole('button', { name: /^One more/ }).click()
+  }
+  await page.context().close()
+})
+
+test('screens: what cannot be checked is said on Explore, a menu and the cart, and is not shown to friends', async () => {
+  const { place, plain } = PEANUT_PLACE()
+  const token = await newUser()
+  await api('/api/cart/items', token, 'POST', { dishId: plain.id, restaurantId: place.id, quantity: 1 })
+  const { group } = await api('/api/group', token, 'POST', {})
+  await tellGenie(token, 'sesame could kill me')
+  const page = await openPage(token)
+  for (const screen of ['explore', `restaurant/${place.id}`, 'cart']) {
+    await page.goto(`${base}#/${screen}`)
+    const note = page.locator('[data-unchecked]')
+    await note.waitFor()
+    assert.match(await note.innerText(), /told Genie to avoid sesame/i, screen)
+    assert.doesNotMatch(await note.innerText(), /saved|the customer/i, screen)
+  }
+  const friend = await openPage()
+  await friend.goto(`${base}#/group/${group.code}`)
+  await friend.getByRole('button', { name: 'Join' }).waitFor()
+  assert.doesNotMatch(await friend.locator('body').innerText(), /sesame|told Genie|allergic/i)
+  await page.context().close()
+  await friend.context().close()
+})
+
+test('screens: the cart says which rule a dish breaks, the saved one or the one told to Genie', async () => {
+  const { place, peanut } = PEANUT_PLACE()
+  const said = await newUser()
+  await api('/api/cart/items', said, 'POST', { dishId: peanut.id, restaurantId: place.id, quantity: 1 })
+  await tellGenie(said, 'Leave out peanuts.')
+  const page = await openPage(said)
+  await page.goto(`${base}#/cart`)
+  await page.locator('.warn-text').waitFor()
+  assert.match(await page.locator('.warn-text').innerText(), /peanut.*told Genie/i)
+  assert.doesNotMatch(await page.locator('.warn-text').innerText(), /saved/i)
+  assert.match(await page.locator('.note.warn').innerText(), /saved preferences or what you told Genie/)
+  assert.equal(await page.getByRole('button', { name: 'Review order' }).isDisabled(), true)
+  await page.context().close()
+
+  const saved = await newUser()
+  await api('/api/cart/items', saved, 'POST', { dishId: peanut.id, restaurantId: place.id, quantity: 1 })
+  await api('/api/me', saved, 'PATCH', { allergens: ['peanut'] })
+  const other = await openPage(saved)
+  await other.goto(`${base}#/cart`)
+  await other.locator('.warn-text').waitFor()
+  assert.match(await other.locator('.warn-text').innerText(), /peanut.*saved allergens/i)
+  assert.doesNotMatch(await other.locator('.warn-text').innerText(), /Genie/)
+  await other.context().close()
+})
+
+test('screens: a group order does not call the host’s chat rules saved, or give them away', async () => {
+  const { place, plain } = PEANUT_PLACE()
+  const token = await newUser()
+  await api('/api/cart/items', token, 'POST', { dishId: plain.id, restaurantId: place.id, quantity: 1 })
+  const { group } = await api('/api/group', token, 'POST', {})
+  await tellGenie(token, 'Peanuts could kill me.')
+  const host = await openPage(token)
+  await host.goto(`${base}#/cart`)
+  assert.match(await host.locator('.group-panel').innerText(), /saved preferences and what you told Genie/)
+  const friend = await openPage()
+  await friend.goto(`${base}#/group/${group.code}`)
+  const note = friend.locator('.note', { hasText: 'left out' })
+  await note.waitFor()
+  assert.doesNotMatch(await note.innerText(), /saved|Genie|peanut/i)
+  assert.match(await note.innerText(), /ask the restaurant/i)
+  await host.context().close()
+  await friend.context().close()
+})
+
 test('spoken order: heard, answered aloud, placed with one tap on yes, and tracked live in the chat', async () => {
   const token = await newUser()
   script = orderByChat
@@ -447,6 +559,281 @@ test('no screen scrolls sideways from 320 to 1920 pixels, and every control has 
     }
   }
   await page.context().close()
+})
+
+/** Independent browser QA, 24 December: QA-01 to QA-06. */
+const shownRupees = (text: string) => Number(text.replace(/[₹,]/g, ''))
+
+test('QA-01: "Lowest price" lists restaurants by their cheapest dish, page after page', async () => {
+  const token = await newUser({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru' })
+  const page = await openPage(token)
+  await page.getByRole('button', { name: 'Price, time and order' }).click()
+  await page.locator('dialog[open] .choice', { hasText: 'Lowest price' }).click()
+  await page.getByRole('button', { name: 'Show restaurants' }).click()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  await page.locator('.cards .card').first().waitFor()
+  const more = page.getByRole('button', { name: 'Show more' })
+  while (await more.count()) {
+    const before = await page.locator('.cards .card').count()
+    await more.click()
+    await page.waitForFunction((n) => document.querySelectorAll('.cards .card').length > n, before)
+  }
+  const cards = await page.locator('.cards a.card').evaluateAll((list) => list.map((el) => ({
+    id: el.getAttribute('href')!.split('/').pop()!, prices: [...el.querySelectorAll('.mini .num')].map((n) => n.textContent!),
+  })))
+  assert.ok(cards.length > 12, 'more than one page was checked')
+  const lead = cards.map((card) => shownRupees(card.prices[0]!))
+  assert.deepEqual(lead, [...lead].sort((a, b) => a - b), 'the first price on each card rises down the list')
+  // The price on the card is the real lowest one that this customer can order there.
+  for (const card of cards) {
+    const { items } = await api(`/api/restaurants/${card.id}/menu`, token)
+    assert.equal(shownRupees(card.prices[0]!) * 100, Math.min(...items.map((d: any) => d.pricePaise)), card.id)
+  }
+  await page.context().close()
+})
+
+test('QA-02: Genie shows an Add card for each option it wrote, in that order, and for nothing else', async () => {
+  const token = await newUser({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru' })
+  const id = (name: string) => loadDataset().restaurants.find((r) => r.name === name)!.id
+  // The reply the QA run received. Urban Junction 109 also sells a Pav Bhaji for ₹92, which Genie did not mention.
+  script = ({ outputs }) => outputs.length === 0
+    ? { tools: ['Urban Junction 109', 'Dosa Junction 97', 'Urban Co 37'].map((name) => ({ name: 'get_menu', args: { restaurantId: id(name) } })) }
+    : { text: 'Here are a few more spicy veg options under ₹300 total:\n\n1. **Chole Bhature** at Dosa Junction 97 — ₹228 before delivery (total ~₹258), spice level 3, ETA 42 min, rating 4.4.\n2. **Pav Bhaji (Combo)** at Urban Co 37 — ₹170 before delivery (total ~₹200), spice level 4, ETA 43 min, rating 4.2.\n3. **Pani Puri (Regular)** at Urban Junction 109 — ₹92 before delivery (total ~₹122), spice level 3, ETA 23 min, rating 4.0.\n\nWhich one would you like?' }
+  const page = await openPage(token)
+  await page.goto(`${base}#/genie`)
+  await page.getByLabel('Message Genie').fill('Show me alternatives.')
+  await page.keyboard.press('Enter')
+  await page.getByText('Which one would you like?').first().waitFor()
+  await page.locator('.suggestions .btn').first().waitFor()
+  const names = await page.locator('.suggestions .btn').evaluateAll((list) => list.map((el) => el.getAttribute('aria-label')))
+  assert.deepEqual(names, [
+    'Add Chole Bhature from Dosa Junction 97', 'Add Pav Bhaji (Combo) from Urban Co 37', 'Add Pani Puri (Regular) from Urban Junction 109',
+  ])
+  // The second card adds the second written option.
+  await page.locator('.suggestions .btn').nth(1).click()
+  await page.getByText(/added to your cart/).waitFor()
+  const cart = await api('/api/cart', token)
+  assert.deepEqual([cart.restaurant.name, cart.items[0].name, cart.items[0].unitPricePaise], ['Urban Co 37', 'Pav Bhaji (Combo)', 17000])
+  await page.context().close()
+})
+
+test('QA-03: options of one dish never share a label, and identical rows are offered once', async () => {
+  const { restaurants } = loadDataset()
+  const open = async (page: Page, place: { id: string }, dish: string) => {
+    await page.goto(`${base}#/restaurant/${place.id}`)
+    await page.getByRole('button', { name: `Choose ${dish}`, exact: true }).click()
+    const labels = await page.locator('dialog[open] .option b').allInnerTexts()
+    await page.keyboard.press('Escape')
+    await page.locator('dialog').waitFor({ state: 'detached' })
+    return labels
+  }
+  const page = await openPage(await newUser({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru' }))
+  for (const [name, dish] of [['Royal Darbar 61', 'Pani Puri'], ['Chaat Hub 1', 'Idli Sambar']] as const) {
+    const labels = await open(page, restaurants.find((r) => r.name === name)!, dish)
+    assert.ok(labels.length > 1)
+    assert.equal(new Set(labels).size, labels.length, `${name}: ${labels.join(' | ')}`)
+    assert.ok(labels.every((label) => /^(?:Classic|Regular|Large|Special|Combo)\b/.test(label)), 'the size from the menu stays')
+  }
+  await page.context().close()
+  const place = restaurants.find((r) => r.id === 'R031')!
+  const other = await openPage(await newUser({ city: place.city }))
+  const chikki = await open(other, place, 'Peanut Chikki')
+  assert.equal(new Set(chikki).size, chikki.length, chikki.join(' | '))
+  await other.context().close()
+})
+
+/** A finished order from one restaurant with two dishes, and another restaurant to fill a cart from. */
+async function pastOrder(token: string) {
+  const { restaurants } = await api('/api/restaurants?city=Hyderabad&openNow=true&limit=2', token)
+  const [from, other] = restaurants
+  const dishes = from.matchingDishes.slice(0, 2)
+  for (const [i, dish] of dishes.entries()) await api('/api/cart/items', token, 'POST', { restaurantId: from.id, dishId: dish.id, quantity: i + 1 })
+  const preview = await api('/api/orders/preview', token, 'POST')
+  await api(`/api/orders/confirmations/${preview.confirmationId}/approve`, token, 'POST', { kind: 'NORMAL', snapshotHash: preview.snapshotHash })
+  const { order } = await api('/api/orders', token, 'POST', { confirmationId: preview.confirmationId })
+  await api(`/api/orders/${order.id}/cancel`, token, 'POST', { reason: 'test' })
+  const contents = async () => {
+    const cart = await api('/api/cart', token)
+    return { restaurant: cart.restaurant?.id ?? null, items: Object.fromEntries(cart.items.map((i: any) => [i.dishId, i.quantity])) }
+  }
+  const ordered = { restaurant: from.id, items: { [dishes[0].id]: 1, [dishes[1].id]: 2 } }
+  return { order, from, other, dishes, contents, ordered }
+}
+/** Answers the numbered adds to the cart (from 1) with 503, as an unavailable server would. */
+async function failAdds(page: Page, fails: (n: number) => boolean) {
+  let n = 0
+  await page.route('**/api/cart/items', async (route) => {
+    if (route.request().method() === 'POST' && fails(++n)) {
+      return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'UNAVAILABLE', message: 'Service unavailable' } }) })
+    }
+    await route.continue()
+  })
+}
+const againProblem = (page: Page) => page.locator('[data-again-error]')
+
+test('QA-04: a failed "Order again" with an empty cart stays on the order, says so, and the retry works', async () => {
+  const token = await newUser()
+  const { order, contents, ordered } = await pastOrder(token)
+  const page = await openPage(token)
+  await page.goto(`${base}#/orders/${order.id}`)
+  // The second dish fails, so a half-filled cart must not be left behind either.
+  await failAdds(page, (n) => n === 2)
+  await page.getByRole('button', { name: 'Order again' }).click()
+  await againProblem(page).waitFor()
+  assert.equal(new URL(page.url()).hash, `#/orders/${order.id}`)
+  const text = await againProblem(page).innerText()
+  assert.match(text, /couldn’t/)
+  assert.doesNotMatch(text, /no longer|503|UNAVAILABLE|undefined/i, 'a server problem is not blamed on the dishes, and nothing technical is shown')
+  assert.deepEqual(await contents(), { restaurant: null, items: {} })
+  // It stays until it is dealt with, unlike a passing message.
+  await page.waitForTimeout(4500)
+  assert.equal(await againProblem(page).isVisible(), true)
+  await againProblem(page).getByRole('button', { name: 'Try again' }).click()
+  await page.getByRole('heading', { name: 'Your cart' }).first().waitFor()
+  assert.equal(new URL(page.url()).hash, '#/cart')
+  assert.deepEqual(await contents(), ordered)
+  assert.equal((await api('/api/orders', token)).orders.length, 1, 'nothing was ordered')
+  await page.context().close()
+})
+
+for (const [when, fails] of [['at once', () => true], ['after the old cart was cleared', (n: number) => n === 4]] as const) {
+  test(`QA-04: when "Order again" fails ${when}, the cart from another restaurant is still there`, async () => {
+    const token = await newUser()
+    const { order, other, contents, ordered } = await pastOrder(token)
+    for (const [i, dish] of other.matchingDishes.slice(0, 2).entries()) await api('/api/cart/items', token, 'POST', { restaurantId: other.id, dishId: dish.id, quantity: i + 2 })
+    const kept = await contents()
+    const page = await openPage(token)
+    await page.goto(`${base}#/orders/${order.id}`)
+    await failAdds(page, fails)
+    await page.getByRole('button', { name: 'Order again' }).click()
+    await page.getByRole('button', { name: 'Replace it' }).click()
+    await againProblem(page).waitFor()
+    assert.match(await againProblem(page).innerText(), /your cart is as it was/i)
+    assert.deepEqual(await contents(), kept)
+    await page.unroute('**/api/cart/items')
+    await againProblem(page).getByRole('button', { name: 'Try again' }).click()
+    await page.getByRole('button', { name: 'Replace it' }).click()
+    await page.waitForFunction(() => location.hash === '#/cart')
+    assert.deepEqual(await contents(), ordered)
+    await page.context().close()
+  })
+}
+
+test('QA-04: when an outage lasts and the old cart cannot be put back, the page says so and the retry still works', async () => {
+  const token = await newUser()
+  const { order, other, contents, ordered } = await pastOrder(token)
+  await api('/api/cart/items', token, 'POST', { restaurantId: other.id, dishId: other.matchingDishes[0].id, quantity: 1 })
+  const page = await openPage(token)
+  await page.goto(`${base}#/orders/${order.id}`)
+  await failAdds(page, (n) => n >= 3)
+  await page.getByRole('button', { name: 'Order again' }).click()
+  await page.getByRole('button', { name: 'Replace it' }).click()
+  await againProblem(page).waitFor()
+  const text = await againProblem(page).innerText()
+  assert.match(text, /couldn’t put your earlier cart back/)
+  assert.doesNotMatch(text, /as it was/)
+  await page.unroute('**/api/cart/items')
+  await againProblem(page).getByRole('button', { name: 'Try again' }).click()
+  await page.waitForFunction(() => location.hash === '#/cart')
+  assert.deepEqual(await contents(), ordered)
+  await page.context().close()
+})
+
+test('QA-04: "Order again" replaces a cart from the same restaurant, or leaves it alone when it fails', async () => {
+  const token = await newUser()
+  const { order, from, dishes, contents, ordered } = await pastOrder(token)
+  const { items } = await api(`/api/restaurants/${from.id}/menu`, token)
+  const extra = items.find((d: any) => !dishes.some((o: any) => o.id === d.id))
+  // One dish that is also in the order, with another quantity, and one that is not.
+  await api('/api/cart/items', token, 'POST', { restaurantId: from.id, dishId: dishes[0].id, quantity: 5 })
+  await api('/api/cart/items', token, 'POST', { restaurantId: from.id, dishId: extra.id, quantity: 3 })
+  const kept = await contents()
+  const page = await openPage(token)
+  await page.goto(`${base}#/orders/${order.id}`)
+  await failAdds(page, (n) => n === 1)
+  await page.getByRole('button', { name: 'Order again' }).click()
+  await page.getByRole('button', { name: 'Replace it' }).click()
+  await againProblem(page).waitFor()
+  assert.deepEqual(await contents(), kept)
+  await againProblem(page).getByRole('button', { name: 'Try again' }).click()
+  await page.getByRole('button', { name: 'Keep my cart' }).click()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.deepEqual(await contents(), kept, 'declining changes nothing')
+  await page.locator('[data-action=again]').last().click()
+  await page.getByRole('button', { name: 'Replace it' }).click()
+  await page.waitForFunction(() => location.hash === '#/cart')
+  assert.deepEqual(await contents(), ordered)
+  await page.context().close()
+})
+
+test('QA-04: "Order again" keeps to the saved allergens and says which dish was left out', async () => {
+  const { place, peanut, plain } = PEANUT_PLACE()
+  const token = await newUser()
+  for (const dish of [peanut, plain]) await api('/api/cart/items', token, 'POST', { restaurantId: place.id, dishId: dish.id, quantity: 1 })
+  const preview = await api('/api/orders/preview', token, 'POST')
+  await api(`/api/orders/confirmations/${preview.confirmationId}/approve`, token, 'POST', { kind: 'NORMAL', snapshotHash: preview.snapshotHash })
+  const { order } = await api('/api/orders', token, 'POST', { confirmationId: preview.confirmationId })
+  await api(`/api/orders/${order.id}/cancel`, token, 'POST', { reason: 'test' })
+  await api('/api/me', token, 'PATCH', { allergens: ['peanut'] })
+  const page = await openPage(token)
+  await page.goto(`${base}#/orders/${order.id}`)
+  await page.getByRole('button', { name: 'Order again' }).click()
+  await page.waitForFunction(() => location.hash === '#/cart')
+  const said = page.locator('#toast.show')
+  await said.waitFor()
+  assert.ok((await said.innerText()).includes(peanut.name), 'the message is still there on the cart page')
+  assert.deepEqual((await api('/api/cart', token)).items.map((i: any) => i.dishId), [plain.id])
+  await page.context().close()
+})
+
+test('QA-05: the Genie message box is usable on narrow screens, with every control in reach', async () => {
+  const token = await newUser()
+  script = () => ({ text: 'Hello there.' })
+  const page = await openPage(token)
+  await page.goto(`${base}#/genie`)
+  await page.getByRole('button', { name: 'Speak your request' }).waitFor()
+  await page.getByRole('button', { name: 'Read replies aloud' }).waitFor()
+  for (const [width, height, least] of [[320, 568, 220], [375, 667, 220], [768, 1024, 400]] as const) {
+    await page.setViewportSize({ width, height })
+    const seen = await page.evaluate(() => {
+      const composer = document.querySelector('.composer')!
+      const tabbar = document.querySelector('.tabbar')!.getBoundingClientRect()
+      return {
+        box: composer.querySelector('textarea')!.getBoundingClientRect().toJSON(), buttons: [...composer.querySelectorAll('button')].map((el) => el.getBoundingClientRect().toJSON()),
+        floor: tabbar.height > 0 ? tabbar.top : innerHeight, overflow: document.documentElement.scrollWidth - innerWidth,
+      }
+    })
+    assert.ok(seen.box.width >= least, `message box is ${seen.box.width}px at ${width}px`)
+    assert.equal(seen.overflow, 0)
+    assert.equal(seen.buttons.length, 3)
+    const parts = [seen.box, ...seen.buttons]
+    for (const part of parts) assert.ok(part.left >= 0 && part.right <= width && part.bottom <= seen.floor && part.height >= 44, `inside the screen at ${width}px: ${JSON.stringify(part)}`)
+    for (const [i, a] of parts.entries()) {
+      for (const b of parts.slice(i + 1)) assert.ok(a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5, `nothing overlaps at ${width}px`)
+    }
+    await page.getByLabel('Message Genie').fill(`hello at ${width}`)
+    await page.getByRole('button', { name: 'Send' }).click()
+    await page.locator('.mine', { hasText: `hello at ${width}` }).waitFor()
+    await page.getByRole('button', { name: 'Send' }).waitFor()
+  }
+  await page.context().close()
+})
+
+test('QA-06: reaching the Explore search box with the keyboard shows a clear focus ring', async () => {
+  const token = await newUser()
+  for (const [width, height] of [[1360, 860], [320, 568]] as const) {
+    const page = await openPage(token, width, height)
+    const input = page.getByLabel('Search a dish or restaurant')
+    const ring = () => page.evaluate(() => {
+      const [input, bar] = [document.querySelector('.search input')!, document.querySelector('.search')!]
+      return [input, bar].map((el) => { const s = getComputedStyle(el); return s.outlineStyle === 'none' ? 0 : parseFloat(s.outlineWidth) })
+    })
+    assert.deepEqual(await ring(), [0, 0], 'no ring before focus')
+    for (let i = 0; i < 20 && !(await input.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab')
+    assert.equal(await input.evaluate((el) => el === document.activeElement), true)
+    assert.ok(Math.max(...await ring()) >= 3, 'a ring at least 3px wide')
+    await page.context().close()
+  }
 })
 
 test('nothing above logged a browser error or broke the content security policy', () => {

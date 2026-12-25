@@ -52,7 +52,7 @@ export function group(root, { id: code }) {
             <p class="muted">${option} · ${spice(d.spiceLevel)} · ${rupees(d.pricePaise)}</p><p class="muted small">${allergenText(d.allergens)}</p></div>
             ${joined && r.isOrderable && (mine > 0 ? stepper(mine, d.name, d.id) : html`<button class="btn secondary" data-action="more" data-id="${d.id}" aria-label="Add ${d.name}">Add</button>`)}</li>`
         })}</ul>
-        ${data.hiddenDishes > 0 && html`<p class="muted note">${plural(data.hiddenDishes, 'dish', 'dishes')} left out: this order follows ${hostName}’s saved diet and allergens. Check the allergens above for your own.</p>`}
+        ${data.hiddenDishes > 0 && html`<p class="muted note">${plural(data.hiddenDishes, 'dish', 'dishes')} left out to suit ${hostName}’s order. For your own allergies, check the labels above and ask the restaurant.</p>`}
       </div><aside class="side">${order()}</aside></div>`)
   }
 

@@ -100,12 +100,18 @@ else, such as "yes but make it two", goes to Genie as usual. A changed or expire
 
 `chat-restrictions.ts` reads the customer's own messages by fixed rules, without the model, and `rulesFor` adds what it finds
 to the saved profile. Search, menus, carts, previews, orders, MCP and group orders all use that sum, so "I'm allergic to milk" typed in
-Genie also stops a dairy order made on the cart page or by another client. In doubt it restricts.
+Genie also stops a dairy order made on the cart page or by another client. All of it relies on the dataset's recorded labels: a dish
+without a peanut label has no *recorded* peanut, which is not the same as being safe.
+
+The rules cover allergies, reactions ("peanuts could kill me", "doodh nahi pachta"), sensitivity and requests to leave a food out, with
+common misspellings. A question ("does this contain peanuts?") or an order ("extra cheese") restricts nothing. They are rules, not
+understanding, so unusual wording can be missed; an allergen saved in the profile does not depend on them.
 
 | Said | What happens |
 | --- | --- |
 | Something the data labels ("milk", "groundnut") | Applied at once, never saved silently |
 | Something it does not ("sesame", "fish") | No dish is called safe. Only Genie can take the order, after a separate yes that names it |
+| Unclear wording about an allergen ("be careful with peanuts") | Left out at once, and Genie asks one fixed question. Yes keeps it. Only a plain no lifts it, and never for one also said clearly or saved |
 | An allergy without a name | Nothing can be added or ordered until it is named |
 | A friend's allergy | Applies to the order; is never offered for the customer's profile |
 | Halal, kosher | A warning on every relevant reply; ordering stays possible |
@@ -135,7 +141,7 @@ The code checks in step 3 and around each tool call:
 | --- | --- |
 | Places an order itself | `place_order` is missing from its tools and blocked in the bridge |
 | Cancels without being asked | Refused unless this message asks to cancel, or answers yes to exactly that question. "Don't cancel" is not a request |
-| Calls a dish safe that cannot be checked | The sentence is removed and a fixed warning takes its place |
+| Promises a dish is safe or free of an allergen ("none of these have peanuts") | The whole sentence is removed, or only the promise when it was added at the end or in a list line, and a fixed line about traces is added. This matches wording, so a very unusual promise could pass; the labels still decide what can be ordered |
 | Says it saved something to the profile | It has no tool for that. Saving happens in code, after a yes to a fixed question |
 | Breaks "under ₹300" | The add is undone and the model is told why |
 | Says "order placed" when it was not | A correction is added to the reply |

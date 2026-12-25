@@ -1,8 +1,8 @@
 import { backend } from '../api.js'
 import { changeQuantity } from '../cart-actions.js'
-import { cartBill, emptyState, errorState, foodMark, stepper } from '../components.js'
+import { cartBill, emptyState, errorState, foodMark, stepper, uncheckedNote } from '../components.js'
 import { busy, html, onActions, openDialog, paint, toast } from '../dom.js'
-import { dishParts, openText, rupees, spice } from '../format.js'
+import { dishParts, misfitText, openText, rupees, spice } from '../format.js'
 import { dishPhoto } from '../photos.js'
 import { refreshCart, setCart, setGroup, store, subscribe, tabMemory } from '../store.js'
 
@@ -22,7 +22,7 @@ export function cart(root) {
         <button class="btn secondary" data-action="group-start">Create a link</button></section>`
     }
     return html`<section class="note group-panel"><h2>Ordering with friends</h2>
-      <p>${group.members.length ? `${group.members.join(', ')} joined.` : 'Nobody has joined yet.'} Dishes follow your saved diet and allergens.</p>
+      <p>${group.members.length ? `${group.members.join(', ')} joined.` : 'Nobody has joined yet.'} Dishes follow your saved preferences and what you told Genie.</p>
       <label class="field"><span class="sr">Link for friends</span><input readonly value="${groupLink()}" data-link></label>
       <div class="actions"><button class="btn secondary" data-action="group-share">${navigator.share ? 'Share link' : 'Copy link'}</button><button class="link quiet" data-action="group-stop">Stop sharing</button></div></section>`
   }
@@ -55,13 +55,14 @@ export function cart(root) {
       <h1>Your cart</h1>
       <p class="muted">From <a href="#/restaurant/${data.restaurant.id}">${data.restaurant.name}</a> · ${openText(data.restaurant)}${data.restaurant.estimatedEtaMinutes && ` · about ${data.restaurant.estimatedEtaMinutes} min`}</p>
       ${!data.restaurantOrderable && html`<p class="note warn" role="alert">${data.restaurant.name} isn’t taking orders right now. Your cart is saved for later.</p>`}
-      ${problems.length > 0 && html`<p class="note warn" role="alert">Some dishes no longer fit your saved diet or allergens. Remove them to continue.</p>`}
+      ${problems.length > 0 && html`<p class="note warn" role="alert">Some dishes don’t fit your saved preferences or what you told Genie. Remove them to continue.</p>`}
+      ${uncheckedNote(data.restrictionNotice)}
       <ul class="lines">${data.items.map((item) => {
         const { dish, option } = dishParts(item.name)
         return html`<li class="line">${dishPhoto(item.name)}<div class="grow"><h2>${foodMark(item.vegType)}<span>${dish}</span></h2>
           <p class="muted">${option} · ${spice(item.spiceLevel)} · ${rupees(item.unitPricePaise)} each</p>
           ${addedBy(item.dishId)}
-          ${!item.eligible && html`<p class="warn-text">Doesn’t fit your preferences any more</p>`}
+          ${!item.eligible && html`<p class="warn-text">${misfitText(item, profile)}</p>`}
           <button class="link quiet" data-action="remove" data-id="${item.dishId}" aria-label="Remove ${dish}">Remove</button></div>
           ${stepper(item.quantity, dish, item.dishId)}<b class="num line-total">${rupees(item.lineTotalPaise)}</b></li>`
       })}</ul>

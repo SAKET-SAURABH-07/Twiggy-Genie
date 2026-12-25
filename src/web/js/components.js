@@ -1,5 +1,5 @@
 import { html } from './dom.js'
-import { dishParts, rupees } from './format.js'
+import { dishParts, rupees, uncheckedText } from './format.js'
 
 const VEG_LABEL = { veg: 'Vegetarian', egg: 'Contains egg', nonveg: 'Non-vegetarian' }
 /** The familiar Indian food mark: green dot for veg, brown triangle for non-veg, amber dot for egg. */
@@ -61,6 +61,11 @@ export const stepper = (quantity, label, id = '') => html`<span class="stepper" 
 
 export const emptyState = (title, text, action) => html`<div class="empty"><h2>${title}</h2><p>${text}</p>${action}</div>`
 
+/** Says which allergies or diets told to Genie the labels here cannot answer. */
+export function uncheckedNote(notice) {
+  const text = uncheckedText(notice)
+  return text ? html`<p class="note warn" data-unchecked>${text}</p>` : ''
+}
 export const errorState = (error) => html`<div class="empty" role="alert">
   <h2>That didn’t load</h2><p>${error.message}</p><button class="btn secondary" data-action="retry">Try again</button></div>`
 

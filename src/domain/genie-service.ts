@@ -539,7 +539,7 @@ function cartForLlm(cart: CartDto) {
       quantity: i.quantity,
       unitPrice: i.unitPrice,
       spiceLevel: i.spiceLevel,
-      ...(i.eligible ? {} : { problem: 'no longer fits the saved preferences; remove it' }),
+      ...(i.eligible ? {} : { problem: 'does not fit the saved preferences or what was said in chat; remove it' }),
     })),
     subtotal: cart.subtotal,
     deliveryFee: cart.deliveryFee,
@@ -1804,6 +1804,11 @@ export async function runGenieTurn(
       const { text, question } = splitLastQuestion(proven.text)
       proven.text = [text, lines, question].filter(Boolean).join('\n\n')
     }
+  }
+  // A reply that was only a promise is answered with what can be said, and "would you like either?" goes with it.
+  const left = splitLastQuestion(proven.text)
+  if (proven.safety && noneText === '' && !preview && (proven.text === '' || (left.text === '' && /\b(?:either|one|it|them|these|those|this|that|both)\b/i.test(left.question ?? '')))) {
+    proven.text = { English: 'I can only check the allergens each dish lists.', Hinglish: 'Main sirf wahi allergens dekh sakta hoon jo har dish mein listed hain.', Hindi: 'मैं सिर्फ़ वही एलर्जन देख सकता हूँ जो हर डिश में लिखे हैं।' }[replyLanguage(trimmedMessage)]
   }
   finalReply = noneText + proven.text
   // A yes may place the order only if this message asked for exactly that. A second question that was taken

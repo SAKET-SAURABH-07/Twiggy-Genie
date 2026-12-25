@@ -122,7 +122,9 @@ Genie's model can never call `place_order`, in either mode. A plain "yes" to the
 These hold whatever the language model says; prompts only improve manners.
 
 - Saved diet and allergens apply to every search, menu, cart change and checkout. A request can tighten them, never loosen them. Missing or malformed allergen data counts as unsafe.
-- An allergy or diet typed in chat applies at once, everywhere, and is saved to the profile only after a yes to that question.
+- An allergy, sensitivity, request to leave a food out, or diet that Genie recognises in chat applies at once, everywhere, and is saved to the profile only after a yes to that question.
+- Wording that names an allergen but is not clear ("be careful with peanuts") leaves it out too, and Genie asks one question. Only a plain no lifts it, and never for something said clearly or saved.
+- Genie's sentences that promise a dish is safe or free of an allergen are taken out by code. No recorded label is not proof.
 - An allergy the data does not cover, such as sesame or fish: no dish is called safe, and only Genie can take the order, after a separate yes that names it. REST and MCP refuse with `UNVERIFIED_ALLERGEN`.
 - Halal and kosher get a warning, because the data does not cover them. They do not block an order.
 - Closed restaurants never take orders; hours that cross midnight work.
@@ -263,7 +265,8 @@ Findings and fixes are listed in [CHANGELOG.md](CHANGELOG.md).
 - **Allergens are only as good as the labels.** The dataset has seven of them and no recipes. Some look incomplete: Bhel Puri, for example, lists
   only peanut. Traces are never known. For any serious allergy, ask the restaurant.
 - **Lactose intolerance and milk allergy are the same here**: the data only says "dairy", so both avoid all of it.
-- Only common spellings of an allergen are recognised, in English, Hinglish and Hindi. One that is not is treated as unchecked, which is the stricter path.
+- **Chat allergies are read by fixed rules**, in English, Hinglish and Hindi with common misspellings. Unusual wording can still be missed. For any allergy, save it in the profile, where nothing has to be
+  understood. A food named as an allergy that has no label here is treated as unchecked, which is the stricter path.
 - **Delivery times are estimates**: preparation plus distance at 25 km/h. Without a shared location, distance is measured from the city centre, because addresses are free text and there is no geocoder. Responses say which was used.
 - **Progress is simulated.** There is no real restaurant, courier or payment, and the interface says so.
 - Rate limits and live events live in memory: they reset on restart and need one server. Each customer can send Genie 20 messages a minute, but there is no overall cap on cost, so set a spending limit with the provider.
