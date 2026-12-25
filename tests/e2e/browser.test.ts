@@ -293,6 +293,84 @@ const orderByChat = ({ outputs }: ScriptContext) =>
   : outputs.length === 2 ? { tools: [{ name: 'preview_order' }] }
   : { text: 'Shall I place it?' }
 
+test('Genie: the steps behind a reply are never empty, say why nothing changed, and are not shown when there were none', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const { dishId } = (await api('/api/cart', token)).items[0]
+  const page = await openPage(token)
+  await page.goto(`${base}#/genie`)
+  const say = async (text: string) => { await page.getByLabel('Message Genie').fill(text); await page.keyboard.press('Enter'); await page.waitForFunction((n) => document.querySelectorAll('.log .turn, .log > [data-key]').length >= n, 1); await page.locator('[data-send]:not([data-busy])').waitFor() }
+  // The reported case: the model tries the same change again and again although the message asks for none.
+  script = ({ outputs }) => (outputs.length < 5 ? { tools: [{ name: 'add_to_cart', args: { dishId, quantity: 1 } }] } : outputs.length === 5 ? { tools: [{ name: 'view_cart' }] } : { text: 'Which dish would you like?' })
+  await say('kuch accha dikhao')
+  const trace = page.locator('.trace')
+  await page.getByText('How Genie got here: 2 steps').waitFor()
+  const check = async () => {
+    assert.equal(await trace.locator('li').count(), 0, 'closed, the page holds no numbered entries without text')
+    await trace.locator('summary').click()
+    await trace.locator('li').first().waitFor()
+    assert.deepEqual((await trace.locator('li').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ')), ['Adding to your cart Nothing changed. Genie checks with you first.', `Checked your cart 1 dish, total ₹${(await api('/api/cart', token)).total}`])
+    assert.doesNotMatch(await page.locator('.log').innerText(), /CUSTOMER_|add_to_cart|dishId|undefined|\bnull\b/)
+    await trace.locator('summary').click()
+    await trace.locator('li').first().waitFor({ state: 'detached' })
+  }
+  await check()
+  await page.reload()
+  await trace.waitFor()
+  await check()
+  // No tools, no steps. Records that are broken are left out as well.
+  script = () => ({ text: 'Namaste! What do you feel like?' })
+  await say('hello')
+  await page.locator('.log').getByText('Namaste! What do you feel like?').waitFor()
+  assert.equal(await trace.count(), 1)
+  await page.route('**/api/genie/conversations/*', async (route) => {
+    const response = await route.fetch(), body = await response.json()
+    for (const message of body.messages) if (message.toolCalls) message.toolCalls = [null, {}, { id: 'x', name: 'view_cart' }, { id: 'y', name: 'unknown_tool', ok: true, summary: 'secret detail' }]
+    await route.fulfill({ response, json: body })
+  })
+  await page.reload()
+  await page.locator('.log').getByText('Namaste! What do you feel like?').waitFor()
+  assert.equal(await trace.count(), 0)
+  await page.context().close()
+})
+
+test('Genie: a Hinglish customer adds, changes the quantity both ways and only then orders, each once', async () => {
+  const token = await newUser()
+  const [place] = await fillCart(token, 1)
+  const item = (await api('/api/cart', token)).items[0]
+  assert.ok(place.id)
+  const page = await openPage(token)
+  await page.goto(`${base}#/genie`)
+  const quantity = async () => (await api('/api/cart', token)).items[0]?.quantity
+  const say = async (text: string) => { await page.getByLabel('Message Genie').fill(text); await page.keyboard.press('Enter') }
+  const set = (count: number) => ({ tools: [{ name: 'update_cart_item', args: { dishId: item.dishId, quantity: count } }] })
+  script = ({ outputs }) => (outputs.length === 0 ? { tools: [{ name: 'add_to_cart', args: { dishId: item.dishId, quantity: 1 } }] } : outputs.length === 1 ? set(2) : outputs.length === 2 ? { tools: [{ name: 'preview_order' }] } : { text: 'Quantity 2 ho gayi. Kya main yeh order place kar doon?' })
+  await say(`Existing ${item.name} ki quantity 2 kar do. Sirf ek baar add karna. Order place mat karna.`)
+  await page.locator('.log').getByText('Quantity 2 ho gayi.').waitFor()
+  assert.equal(await quantity(), 2)
+  assert.equal(await page.getByRole('link', { name: 'Review first' }).count(), 0, 'nothing is offered for approval')
+  assert.doesNotMatch(await page.locator('.log').innerText(), /place kar doon|traces|check nahi/)
+  assert.match(await page.getByLabel('Cart beside the chat').innerText(), /× ?2|2 ?×/)
+  // On a phone the strip above the chat shows the total as clearly as the number of dishes.
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.deepEqual(await page.locator('.cart-strip b').first().evaluate((b) => { const p = b.querySelector('.roll')!; return [getComputedStyle(p).color === getComputedStyle(b).color, Math.abs(p.getBoundingClientRect().bottom - b.getBoundingClientRect().bottom) < 3] }), [true, true])
+  await page.setViewportSize({ width: 1360, height: 860 })
+  script = () => ({ text: 'Kya aap quantity 1 karna chahte hain?' })
+  await say('Quantity 1 kar do. Order place mat karna.')
+  await page.locator('.log').getByText(/Aapke cart mein .* se 1 × /).waitFor()
+  assert.equal(await quantity(), 1)
+  script = ({ outputs }) => (outputs.length === 0 ? { tools: [{ name: 'preview_order' }] } : { text: 'Aapka order taiyaar hai. Kya main yeh order place kar doon?' })
+  await say('Ab order taiyaar karo, place the order')
+  await page.getByRole('link', { name: 'Review first' }).waitFor()
+  assert.equal((await api('/api/orders', token)).orders.length, 0)
+  await page.getByRole('link', { name: 'Review first' }).click()
+  await page.getByRole('button', { name: /^Confirm order/ }).click()
+  await page.locator('.timeline').waitFor()
+  const { orders } = await api('/api/orders', token)
+  assert.deepEqual(orders.map((o: any) => o.items.map((i: any) => i.quantity)), [[1]])
+  await page.context().close()
+})
+
 test('Genie: an allergy it cannot check gets its own question, and one it can is saved only when asked', async () => {
   const token = await newUser()
   const page = await openPage(token)
@@ -1855,6 +1933,60 @@ test('audit M1 and reduced motion: a finger gets an answer, and with less motion
   await page.locator('.stepper', { hasText: '3' }).waitFor()
   assert.deepEqual(await moves(page), [])
   await context.close()
+})
+
+test('cart: a press made while the one before it is still being sent is never lost', async () => {
+  const token = await newUser()
+  await fillCart(token, 1)
+  const page = await openPage(token)
+  await page.addInitScript(() => {
+    const w = window as any, real = window.fetch
+    window.fetch = (async (input: any, options: any) => String(input).includes('/api/events')
+      ? new Response(new ReadableStream({ start(c) { w.push = (event: any) => c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)) } }), { headers: { 'content-type': 'text/event-stream' } })
+      : real(input, options)) as any
+  })
+  await page.goto(`${base}#/cart`)
+  await page.reload()
+  const more = page.getByRole('button', { name: /^One more/ }).first(), shows = (n: number) => page.waitForFunction((x) => document.querySelector('.stepper .num')?.textContent === String(x), n)
+  await more.click()
+  await shows(2)
+  const confirmed = await api('/api/cart', token)
+  // The next press is held on its way while the live stream repeats the one before it, which wakes the buttons.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/cart/items/*', async (route) => { await held; await route.continue() })
+  await more.click()
+  await page.evaluate((cart) => (window as any).push({ type: 'cart', cart, group: null }), confirmed)
+  await more.click()
+  release()
+  await shows(4)
+  assert.equal((await api('/api/cart', token)).items[0].quantity, 4)
+  await page.context().close()
+})
+
+test('account: an allergy Genie just saved is ticked even if the page opened first, and Save keeps it', async () => {
+  const token = await newUser()
+  const page = await openPage(token)
+  await page.goto(`${base}#/genie`)
+  const say = async (text: string) => { await page.getByLabel('Message Genie').fill(text); await page.getByRole('button', { name: 'Send' }).click() }
+  await say("I'm allergic to peanuts")
+  await page.getByText('Do you want me to save this allergy to your profile too?').first().waitFor()
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/me', async (route) => { if (route.request().method() === 'GET') await held; await route.continue() })
+  await say('yes')
+  await page.getByText('Your profile now says to avoid peanut').first().waitFor()
+  await page.goto(`${base}#/account`)
+  await page.getByLabel('Name').fill('Typed Name')
+  assert.equal(await page.getByLabel('Peanut').isChecked(), false)
+  release()
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>('input[value=peanut]')?.checked)
+  assert.equal(await page.getByLabel('Name').inputValue(), 'Typed Name', 'what was typed stays')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await page.getByRole('button', { name: 'Saved' }).waitFor()
+  const { profile } = await api('/api/me', token)
+  assert.deepEqual([profile.allergens, profile.name], [['peanut'], 'Typed Name'])
+  await page.context().close()
 })
 
 test('audit: an older cart that arrives late on the live stream never undoes a press, and a newer one still shows', async () => {

@@ -2,7 +2,7 @@ import { backend, setToken } from '../api.js'
 import { icons } from '../components.js'
 import { busy, html, onActions, patch, toast } from '../dom.js'
 import { settle } from '../motion.js'
-import { refreshCart, setUser, store } from '../store.js'
+import { refreshCart, setUser, store, subscribe } from '../store.js'
 import { allergenChoices, citySelect, dietChoices } from './welcome.js'
 
 const SAVED_MS = 1600
@@ -10,9 +10,12 @@ const SAVED_MS = 1600
 export function account(root) {
   let saved = false
   let timer = null
+  let shown = null
+  let saving = false
   /** Updated in place: the keyboard stays where it was, and so does anything typed but not saved yet. */
   function draw() {
-    const { profile, email } = store.user
+    shown = store.user
+    const { profile, email } = shown
     patch(root, html`<div class="page narrow">
       <div class="page-head"><h1>Your account</h1>${email && html`<p class="muted">${email}</p>`}</div>
       <form data-submit="save" class="settings">
@@ -38,9 +41,12 @@ export function account(root) {
     </div>`)
   }
   async function save(changes) {
-    setUser(await backend.updateMe(changes).then(() => backend.me()))
-    await refreshCart()
-    return true
+    saving = true
+    try {
+      setUser(await backend.updateMe(changes).then(() => backend.me()))
+      await refreshCart()
+      return true
+    } finally { saving = false }
   }
   /** Drawn once the button that was pressed has stopped being busy, so it is still the same button. */
   function show(message) {
@@ -54,6 +60,8 @@ export function account(root) {
     settle([...root.querySelectorAll('[data-place] > *')])
   }
   draw()
+  // Genie may have just saved an allergy. Left unticked here, the next Save would take it away again.
+  const stopFollowing = subscribe(() => { if (root.isConnected && store.user && store.user !== shown && !saving) draw() })
   const off = onActions(root, {
     save: async (form) => {
       const data = new FormData(form)
@@ -87,5 +95,5 @@ export function account(root) {
       location.hash = '#/welcome'
     },
   })
-  return () => { clearTimeout(timer); off() }
+  return () => { clearTimeout(timer); stopFollowing(); off() }
 }

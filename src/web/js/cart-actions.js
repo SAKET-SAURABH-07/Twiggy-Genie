@@ -120,10 +120,25 @@ export async function changeQuantity(dishId, quantity) {
   }
 }
 
-/** A press on − or + for a dish that is in the cart. The buttons rest until the server has answered; the caller redraws. */
+/** The quantity each dish is on its way to. A press meanwhile counts from here, not from the number still shown. */
+const heading = new Map()
+/**
+ * A press on − or + for a dish that is in the cart. The buttons rest until the server has answered; the caller redraws.
+ * A live update can wake them earlier, so a press that comes then is sent after the one before it and never lost.
+ */
 export async function stepQuantity(button, change) {
-  const item = store.cart?.items.find((i) => i.dishId === button.dataset.id)
-  if (!item || item.quantity + change > 50) return
+  const { id } = button.dataset
+  const item = store.cart?.items.find((i) => i.dishId === id)
+  const wanted = (heading.get(id) ?? item?.quantity) + change
+  if (!item || wanted < 0 || wanted > 50) return
   button.closest('.stepper').querySelectorAll('button').forEach((b) => { b.disabled = true })
-  await changeQuantity(item.dishId, item.quantity + change)
+  const sending = heading.has(id)
+  heading.set(id, wanted)
+  if (sending) return
+  try {
+    for (let sent = null; sent !== heading.get(id);) {
+      sent = heading.get(id)
+      if (!(await changeQuantity(id, sent)) || sent === 0) break
+    }
+  } finally { heading.delete(id) }
 }

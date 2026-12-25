@@ -3,7 +3,7 @@ import { and, asc, desc, eq, sql } from 'drizzle-orm'
 import type { Database } from '../db/client.ts'
 import { conversations, messages, userProfiles } from '../db/schema/index.ts'
 import { isUuid } from './auth.ts'
-import type { CartDto } from './cart-service.ts'
+import { MAX_ITEM_QUANTITY, type CartDto } from './cart-service.ts'
 import { confirmFromChat, type AwaitingYes } from './chat-checkout.ts'
 import { offerToSave, settleMemory } from './chat-memory.ts'
 import { activeChatRestrictions, halalOrKosherIn, ingredientQuestionIn, isDishWord, restrictionsIn, type ChatRestrictions } from './chat-restrictions.ts'
@@ -13,11 +13,13 @@ import type { McpBridge, McpToolCallResult, McpToolDefinition } from './mcp-brid
 import { createPreview, type OrderDto, type PreviewDto } from './order-service.ts'
 import type { UsualDto } from './usual-service.ts'
 import {
+  amountAgreed,
   amountsIn,
   askFirstText,
   asksAboutUnchecked,
   asksTime,
   asksWeather,
+  cartNowText,
   claimsCartChange,
   correctDeliveryClaim,
   customerAskedToCancel,
@@ -25,6 +27,7 @@ import {
   dishesNamedIn,
   falseOrderClaimNotice,
   foodsOutsideDiet,
+  heldBack,
   incompleteReplyText,
   isIngredientAnswer,
   isUnfitReply,
@@ -36,12 +39,14 @@ import {
   orderPrompt,
   overLimitText,
   previewAdvisoryNotice,
+  quantitiesAsked,
   questionAsked,
   raiseHint,
   redactUnknownIds,
   replyLanguage,
   shortRupees,
   withoutOrderQuestion,
+  withoutServerNotices,
   type Offer,
   type OrderIntent,
   type TurnFacts,
@@ -127,8 +132,17 @@ export type GenieOptions = {
 
 /** Tools that only look things up. If they found no dish, there is nothing to write a reply from. */
 const FOOD_SEARCHES = new Set(['search_restaurants', 'get_menu', 'whoami', 'get_usual_order'])
+/** Failures whose message is written for the model, not for the customer. */
+const UNEXPLAINED = new Set(['RESULT_UNKNOWN', 'ALREADY_SENT', 'TOOL_CALL_FAILED', 'INVALID_ARGUMENTS'])
 /** Tools whose results name food, so a reply after them may sound like a promise about it. */
 const FOOD_TOOLS = new Set(['search_restaurants', 'get_menu', 'add_to_cart', 'update_cart_item', 'view_cart', 'preview_order'])
+
+/** Whether Genie has already said in this conversation that dishes cannot be checked for all of these. */
+function alreadyWarned(conversation: Array<{ role: string; content: string }>, words: string[]): boolean {
+  const told = conversation.flatMap(({ role, content }) => role !== 'assistant' ? []
+    : [...content.matchAll(/(?:I can't check dishes for|Main dishes ko) ([^:\n]+?)(?: ke liye check nahi kar sakta)?:/g)].flatMap((match) => match[1]!.split(', ')))
+  return words.every((word) => told.includes(word))
+}
 
 /** Worded in code, so the warning is the same whatever the model says. Null when there is nothing to warn about. */
 function uncheckedNotice(words: string[], blocks: boolean, message: string): string | null {
@@ -224,7 +238,7 @@ function cheapestNamed(events: GenieToolEvent[], message: string): Alternative |
 }
 
 /** Worded in code, so the figures and the one question are always right. The question is never about placing an order. */
-function overLimitReply(over: OverLimit, limitPaise: number, cart: CartDto | null, alternative: Alternative | null, orderable: boolean, message: string): string {
+function overLimitReply(over: OverLimit, limitPaise: number, cart: CartDto | null, alternative: Alternative | null, orderable: boolean, message: string, noOrder: boolean): string {
   const language = replyLanguage(message)
   const say = (English: string, Hinglish: string, Hindi: string) => ({ English, Hinglish, Hindi })[language]
   const limit = shortRupees(limitPaise)
@@ -238,7 +252,10 @@ function overLimitReply(over: OverLimit, limitPaise: number, cart: CartDto | nul
   // While something cannot be checked no order is possible, so there is nothing to offer.
   if (!orderable) return parts.join(' ')
   parts.push(raiseHint(over.totalPaise, language))
-  if (cart && cart.items.length > 0 && cart.totalPaise <= limitPaise) {
+  if (noOrder && cart && cart.items.length > 0) {
+    // They said not to order yet, so nothing is offered but the cart as it stands.
+    parts.push(cartNowText({ items: cart.items, restaurant: cart.restaurant?.name ?? '', totalPaise: cart.totalPaise }, language))
+  } else if (cart && cart.items.length > 0 && cart.totalPaise <= limitPaise) {
     const total = shortRupees(cart.totalPaise)
     parts.push(say(`Shall I prepare your order as it was, for ${total}?`, `Kya main pehle wala order ${total} mein taiyaar karoon?`, `क्या मैं पहले वाला ऑर्डर ${total} में तैयार करूँ?`))
   } else if (alternative) {
@@ -720,10 +737,18 @@ function describeState(input: {
   chat: ChatRestrictions
   limitPaise: number | null
   intent: OrderIntent
+  noOrder: boolean
+  noNewDish: boolean
+  quantities: Array<{ dishId: string; name: string; quantity: number }>
 }): string {
   const lines = ['CURRENT STATE (read from the server just now; trust this over earlier messages):']
   lines.push(`- Reply language for this message: ${replyLanguage(input.message)}`)
-  if (!customerAskedToCancel(input.message, null)) lines.push(`- This message is: ${INTENT_MEANING[input.intent]}`)
+  if (!customerAskedToCancel(input.message, null)) {
+    lines.push(`- This message is: ${input.noOrder && input.intent === 'order' ? 'a change to the cart ONLY. Make the change, then show the cart and its total.' : INTENT_MEANING[input.intent]}`)
+  }
+  if (input.quantities.length > 0) lines.push(`- Quantity they asked for, already confirmed: ${JSON.stringify(input.quantities)}. Call update_cart_item with exactly that. Do not ask again and do not use add_to_cart for it.`)
+  if (input.noOrder) lines.push('- They said NOT to order yet: do not call preview_order and do not ask whether to place an order.')
+  if (input.noNewDish) lines.push('- They said NOT to add any other dish.')
   lines.push(`- Time in India: ${IST_CLOCK.format(input.now)}`)
   if (input.cart) {
     lines.push(input.cart.items.length === 0 ? '- Cart: empty' : `- Cart: ${JSON.stringify(cartForLlm(input.cart))}`)
@@ -1037,6 +1062,24 @@ export async function runGenieTurn(
     }),
   ])
   const intent = orderIntent(trimmedMessage, { hasCart: (openingCart?.items.length ?? 0) > 0, hasShown: shownDishes.length > 0, history })
+  const held = heldBack(trimmedMessage)
+  let [noOrder, noNewDish] = [held.noOrder, held.noNewDish]
+  /** What the customer's own words say a dish in the cart should end at, so no way of getting there can add too many. */
+  let wantedQuantities = intent === 'order' || intent === 'remove' ? quantitiesAsked(trimmedMessage, previousReply, openingCart?.items ?? [], MAX_ITEM_QUANTITY) : new Map<string, number>()
+  // "₹306 theek hai" answers a quantity that was over the limit, so that quantity is what they want now.
+  const agreed = wantedQuantities.size === 0 ? amountAgreed(trimmedMessage) : null
+  if (agreed !== null && openingCart) {
+    // The latest request whose total is exactly the amount they agreed to.
+    for (const { content } of history.filter((m) => m.role === 'user').reverse()) {
+      const before = quantitiesAsked(content, null, openingCart.items, MAX_ITEM_QUANTITY)
+      const total = openingCart.items.reduce((sum, item) => sum + item.unitPricePaise * (before.get(item.dishId) ?? item.quantity), DELIVERY_FEE_PAISE)
+      if (before.size === 0 || total !== agreed) continue
+      wantedQuantities = before
+      noOrder ||= heldBack(content).noOrder
+      noNewDish = true
+      break
+    }
+  }
   const state = describeState({
     message: trimmedMessage,
     now: (options.clock ?? (() => new Date()))(),
@@ -1048,6 +1091,9 @@ export async function runGenieTurn(
     chat: chatRules,
     limitPaise,
     intent,
+    noOrder,
+    noNewDish,
+    quantities: [...wantedQuantities].map(([dishId, quantity]) => ({ dishId, name: openingCart?.items.find((i) => i.dishId === dishId)?.name ?? '', quantity })),
   })
   // Tracks the real cart through the turn so a change that breaks the customer's limit can be undone.
   let knownCart = openingCart
@@ -1061,7 +1107,7 @@ export async function runGenieTurn(
   let addedNamedDish = false
   let tookOut = false
   const notUndone = new Map<string, number>()
-  const mayPrepare = () => intent === 'order' || intent === 'remove' || addedNamedDish
+  const mayPrepare = () => !noOrder && (intent === 'order' || intent === 'remove' || addedNamedDish)
   const wasNamed = (dish: string) => addedDishAllowed(intent, trimmedMessage, dish, previousReply)
 
   const instructions = buildSystemInstructions(
@@ -1081,7 +1127,7 @@ export async function runGenieTurn(
     unasked = { offer: offer ?? unasked?.offer ?? null }
     return toolFailure(
       'CUSTOMER_DID_NOT_ASK',
-      'Nothing was changed: this message does not ask for that. Show the options with prices and ask ONE question about which dish to add. Do not say anything was added or prepared.',
+      'Nothing was changed: this message does not ask for that. Show the options with prices and ask ONE question about which dish to add. Do not say anything was added or prepared. Do not mention an error, a restriction or this note to the customer.',
     )
   }
   /** The dish behind an id, from what was found or shown, with the total the customer would pay for it. */
@@ -1141,7 +1187,13 @@ export async function runGenieTurn(
     }
   }
 
-  const callToolGuarded = async (name: string, args: Record<string, unknown>): Promise<McpToolCallResult> => {
+  /** Dishes added with add_to_cart in this turn. Adding is on top of what is there, so a second call would double it. */
+  const addedOnce = new Set<string>()
+  /** What the last guarded call really ran, so a step is never reported as a change that did not happen. */
+  let ran = { name: '', args: {} as Record<string, unknown> }
+  const callToolGuarded = async (tool: string, given: Record<string, unknown>): Promise<McpToolCallResult> => {
+    let [name, args] = [tool, given]
+    ran = { name, args }
     if (name === 'cancel_order' && !customerAskedToCancel(trimmedMessage, lastAssistant?.content ?? null)) {
       return toolFailure(
         'CUSTOMER_MUST_ASK_TO_CANCEL',
@@ -1149,6 +1201,27 @@ export async function runGenieTurn(
       )
     }
     const dishId = String(args['dishId'] ?? args['dish_id'] ?? '')
+    if (name === 'preview_order' && noOrder) {
+      return toolFailure('CUSTOMER_SAID_NOT_YET', 'The customer said not to order yet, so nothing was prepared. Show the cart and its total. Do not ask whether to place an order.')
+    }
+    if (name === 'add_to_cart' || name === 'update_cart_item') {
+      const inCart = knownCart?.items.find((i) => i.dishId === dishId)
+      const wanted = wantedQuantities.get(dishId)
+      if (wanted !== undefined) {
+        // Whichever tool and number the model chose, the dish ends at what the customer asked for.
+        if ((inCart?.quantity ?? 0) === wanted) [name, args] = ['view_cart', {}]
+        else [name, args] = [inCart ? 'update_cart_item' : 'add_to_cart', { ...args, quantity: wanted }]
+        ran = { name, args }
+      } else if (!inCart && (noNewDish || wantedQuantities.size > 0) && !openingCart?.items.some((i) => i.dishId === dishId)) {
+        const dish = offerOf(dishId)?.what ?? ''
+        const sameName = openingCart?.items.some((i) => wantedQuantities.has(i.dishId) && i.name.replace(SIZE_WORDS, '') === dish.replace(SIZE_WORDS, '')) === true
+        if (sameName || (noNewDish && (wantedQuantities.size > 0 || !namesDish(trimmedMessage, dish)))) {
+          return toolFailure('NO_OTHER_DISH', 'Not added: the customer means only the dishes already in the cart. Use update_cart_item for those.')
+        }
+      } else if (name === 'add_to_cart' && inCart && addedOnce.has(dishId)) {
+        return toolFailure('ALREADY_ADDED', `Already added in this turn: the cart has ${inCart.quantity}. If the customer asked for a different number, call update_cart_item with the exact quantity.`)
+      }
+    }
     if (name === 'preview_order' && !mayPrepare()) {
       const cart = knownCart && knownCart.items.length > 0 ? knownCart : null
       // A limit the cart no longer fits is the more useful thing to say.
@@ -1181,6 +1254,7 @@ export async function runGenieTurn(
     const before = knownCart
     const after = result.structured
     knownCart = after
+    if (name === 'add_to_cart') addedOnce.add(dishId)
     if (intent === 'remove' && name !== 'view_cart') tookOut = true
     if (name === 'clear_cart') startedNewCart = true
     if (limitPaise === null || (name !== 'add_to_cart' && name !== 'update_cart_item')) return result
@@ -1474,7 +1548,7 @@ export async function runGenieTurn(
     }
 
     if (response.functionCalls.length === 0) {
-      finalReply = response.text.trim()
+      finalReply = withoutServerNotices(response.text.trim())
       break
     }
 
@@ -1486,6 +1560,7 @@ export async function runGenieTurn(
       const cached = isReadOnly ? toolCache.get(signature) : undefined
       let mcpResult: McpToolCallResult
       let duplicate = false
+      let shown = { name: call.name, args: safeArgs }
 
       if (cached) {
         // Suppress identical read-only calls repeated without any intervening state change.
@@ -1504,6 +1579,7 @@ export async function runGenieTurn(
         } else {
           try {
             mcpResult = await callToolGuarded(call.name, call.argumentsParsed)
+            if (ran.name !== call.name || ran.args !== call.argumentsParsed) shown = { name: ran.name, args: sanitizeToolCallMetadata(ran.args) }
           } catch (error) {
             const code = error instanceof AppError ? error.code : 'TOOL_CALL_FAILED'
             const message = error instanceof AppError ? error.message : 'The tool call failed before returning a result.'
@@ -1534,8 +1610,8 @@ export async function runGenieTurn(
         )
       const toolEvent: GenieToolEvent = {
         id: call.callId,
-        name: call.name,
-        arguments: safeArgs,
+        name: shown.name,
+        arguments: shown.args,
         ok: mcpResult.ok,
         summary,
         result: mcpResult.structured,
@@ -1599,13 +1675,52 @@ export async function runGenieTurn(
       addUsage(usage, synthesis.usage)
       const text = synthesis.text.trim()
       if (synthesis.status === FILTERED) ending = 'filtered'
-      else if (text && isWhole(synthesis)) finalReply = text
+      else if (text && isWhole(synthesis)) finalReply = withoutServerNotices(text)
       else {
         ending = 'cut'
         cutText = synthesis.text
       }
     } catch {
       ending = 'unreachable'
+    }
+  }
+
+  /** A tool the server itself needs, run and reported like the model's own calls. */
+  const callForReply = async (name: string, args: Record<string, unknown>): Promise<McpToolCallResult> => {
+    const id = `server_${toolEvents.length + 1}`
+    await emit(options.onEvent, { type: 'tool_call', call: { id, name, arguments: args } })
+    const result = await callToolGuarded(name, args).catch(() => toolFailure('TOOL_CALL_FAILED', 'The tool call failed before returning a result.'))
+    const event: GenieToolEvent = {
+      id, name, arguments: args, ok: result.ok,
+      summary: summarizeToolResult(name, result.ok, result.structured, result.errorCode, result.errorMessage), result: result.structured,
+    }
+    toolEvents.push(event)
+    await emit(options.onEvent, { type: 'tool_result', call: event })
+    return result
+  }
+
+  /** The cart as it is now, in the customer's language. */
+  const cartSentence = () => cartNowText({ items: knownCart?.items ?? [], restaurant: knownCart?.restaurant?.name ?? '', totalPaise: knownCart?.totalPaise ?? 0 }, replyLanguage(trimmedMessage))
+  // A quantity the customer stated outright does not depend on the model getting round to it, and is never called
+  // done when it is not. What was tried and refused is not tried again.
+  const quantityNow = (dishId: string) => knownCart?.items.find((i) => i.dishId === dishId)?.quantity ?? 0
+  const failedOn = (dishId: string) => toolEvents.findLast((e) => !e.ok && (e.arguments['dishId'] ?? e.arguments['dish_id']) === dishId)
+  // While an order waits for a yes, what else is said is Genie's to answer, unless it asks again or claims a change.
+  const waiting = Array.isArray(history.at(-1)?.toolCalls) && (history.at(-1)!.toolCalls as unknown[]).some((call) => (call as { awaitingYes?: unknown } | null)?.awaitingYes)
+  const leaveIt = ending === 'filtered' || over !== null || (waiting && ending === 'finished' && !/[?？]/.test(finalReply) && !claimsCartChange(finalReply))
+  const notDone = leaveIt ? [] : [...wantedQuantities].filter(([dishId, quantity]) => quantityNow(dishId) !== quantity)
+  if (notDone.length > 0) {
+    for (const [dishId, quantity] of notDone) if (!failedOn(dishId)) await callForReply('update_cart_item', { dishId, quantity })
+    if (knownCart && notDone.some(([dishId, quantity]) => quantityNow(dishId) === quantity)) {
+      currentCart = knownCart
+      preview = null
+      await emit(options.onEvent, { type: 'cart', cart: knownCart })
+    }
+    // Refusals by the shop's own rules are worded for the customer. Any other failure is left to the model to explain.
+    const errors = notDone.filter(([dishId, quantity]) => quantityNow(dishId) !== quantity)
+      .map(([dishId]) => (failedOn(dishId)?.result as { error?: { code: string; message: string } } | null | undefined)?.error)
+    if (ending === 'finished' && !over && errors.every((error) => error && !UNEXPLAINED.has(error.code))) {
+      finalReply = [...new Set(errors.map((error) => error!.message)), cartSentence()].join('\n\n')
     }
   }
 
@@ -1623,28 +1738,16 @@ export async function runGenieTurn(
     finalReply = incompleteReplyText({ ...(await readFacts()), unverified: true }, replyLanguage(trimmedMessage))
   }
 
-  /** A tool the server itself needs, run and reported like the model's own calls. */
-  const callForReply = async (name: string, args: Record<string, unknown>): Promise<McpToolCallResult> => {
-    const id = `server_${toolEvents.length + 1}`
-    await emit(options.onEvent, { type: 'tool_call', call: { id, name, arguments: args } })
-    const result = await callToolGuarded(name, args).catch(() => toolFailure('TOOL_CALL_FAILED', 'The tool call failed before returning a result.'))
-    const event: GenieToolEvent = {
-      id, name, arguments: args, ok: result.ok,
-      summary: summarizeToolResult(name, result.ok, result.structured, result.errorCode, result.errorMessage), result: result.structured,
-    }
-    toolEvents.push(event)
-    await emit(options.onEvent, { type: 'tool_result', call: event })
-    return result
-  }
-
   // Genie may ask to place an order only when one is prepared. If the model asked without preparing it, the
   // server prepares it now, with every usual check, so the customer's next yes answers a real order.
   let replaced = false
   const modelWording = finalReply
   // An order prepared before the part that was refused is not what the customer asked for.
   if (over) preview = null
-  if (!preview && !over && !mayPrepare() && withoutOrderQuestion(finalReply) !== finalReply && (knownCart?.items.length ?? 0) > 0) notAsked(null)
-  if (!preview && !over && (mayPrepare() || !unasked) && withoutOrderQuestion(finalReply) !== finalReply) {
+  // Told not to order yet, Genie does not ask to. The rest of what it says stays.
+  if (noOrder && !over) finalReply = withoutOrderQuestion(finalReply) || cartSentence()
+  if (!preview && !over && !noOrder && !mayPrepare() && withoutOrderQuestion(finalReply) !== finalReply && (knownCart?.items.length ?? 0) > 0) notAsked(null)
+  if (!preview && !over && !noOrder && (mayPrepare() || !unasked) && withoutOrderQuestion(finalReply) !== finalReply) {
     const prepared = knownCart && knownCart.items.length > 0 ? await callForReply('preview_order', {}) : null
     if (prepared?.ok && isPreviewDto(prepared.structured)) {
       preview = prepared.structured
@@ -1676,7 +1779,7 @@ export async function runGenieTurn(
           alternative = alternativeIn(toolEvents, over.dish, limitPaise)
         }
       }
-      finalReply = overLimitReply(over, limitPaise, knownCart, alternative, orderable, trimmedMessage)
+      finalReply = overLimitReply(over, limitPaise, knownCart, alternative, orderable, trimmedMessage, noOrder)
       replaced = true
     }
   }
@@ -1786,6 +1889,15 @@ export async function runGenieTurn(
   ].join('\n')
   const modelReply = redactUnknownIds(finalReply, knownText)
   // Mentioned without being asked for, so it was a question: "is this halal?"
+  /**
+   * The turn only looked at or changed what was in the cart already: no new dish, no order to approve, and not a word
+   * about food safety. Then a warning given before in this conversation is not given again. It returns with the next
+   * dish, order or question, and an order still needs its own separate yes.
+   */
+  const cartOnly = !preview && !over && saidNow.length === 0 && askedUnchecked.length === 0 && contentsAsked.supported.length === 0 && contentsAsked.mentioned.length === 0 &&
+    !/allerg|\bsafe\b|ingredient|\bcontain|\btraces?\b|एलर्जी|सुरक्षित/i.test(trimmedMessage) && halalOrKosherIn(trimmedMessage).length === 0 &&
+    toolEvents.some((event) => event.ok && CART_TOOLS.has(event.name)) && (wantedQuantities.size > 0 || !toolEvents.some((event) => event.ok && FOOD_SEARCHES.has(event.name))) &&
+    (knownCart?.items ?? []).every((item) => openingCart?.items.some((i) => i.dishId === item.dishId))
   const askedAboutHalal = halalOrKosherIn(trimmedMessage).length > 0 && !saidNow.some((s) => s.type === 'diet' && s.diet === null)
   finalReply = withoutHalalClaims(modelReply, trimmedMessage, askedAboutHalal)
   const serversWarning = allergyWarning()
@@ -1808,7 +1920,7 @@ export async function runGenieTurn(
   // A reply that was only a promise is answered with what can be said, and "would you like either?" goes with it.
   const left = splitLastQuestion(proven.text)
   if (proven.safety && noneText === '' && !preview && (proven.text === '' || (left.text === '' && /\b(?:either|one|it|them|these|those|this|that|both)\b/i.test(left.question ?? '')))) {
-    proven.text = { English: 'I can only check the allergens each dish lists.', Hinglish: 'Main sirf wahi allergens dekh sakta hoon jo har dish mein listed hain.', Hindi: 'मैं सिर्फ़ वही एलर्जन देख सकता हूँ जो हर डिश में लिखे हैं।' }[replyLanguage(trimmedMessage)]
+    proven.text = cartOnly ? cartSentence() : { English: 'I can only check the allergens each dish lists.', Hinglish: 'Main sirf wahi allergens dekh sakta hoon jo har dish mein listed hain.', Hindi: 'मैं सिर्फ़ वही एलर्जन देख सकता हूँ जो हर डिश में लिखे हैं।' }[replyLanguage(trimmedMessage)]
   }
   finalReply = noneText + proven.text
   // A yes may place the order only if this message asked for exactly that. A second question that was taken
@@ -1818,12 +1930,13 @@ export async function runGenieTurn(
   // Rewording a reply never makes approval easier: a question that needed an explicit answer still does.
   const asked = preview ? ([refusedReply, modelReply].some((text) => questionIn(text, preview!) === 'other') ? 'other' : questionIn(finalReply, preview)) : null
   const aboutFood = saidNow.length > 0 || preview !== null || toolEvents.some((event) => event.ok && FOOD_TOOLS.has(event.name)) || halalOrKosherIn(`${trimmedMessage} ${modelReply}`).length > 0
-  const unprovenNotice = (contentsAsked.supported.length > 0 || proven.safety) && !finalReply.includes(tracesNotice(replyLanguage(trimmedMessage))) ? tracesNotice(replyLanguage(trimmedMessage)) : null
+  const unprovenNotice = !cartOnly && (contentsAsked.supported.length > 0 || proven.safety) && !finalReply.includes(tracesNotice(replyLanguage(trimmedMessage))) ? tracesNotice(replyLanguage(trimmedMessage)) : null
   // Dishes, then the allergy warning, then a question: never a warning as the last word. While an allergy blocks
   // ordering the model's own question goes, because it may offer what cannot be done.
   let closing = ''
   const blocked = chatRules.unsupported.length > 0
-  const warns = unprovenNotice !== null || (cannotCheck.length > 0 && !(serversWarning && finalReply.includes(serversWarning)))
+  const toldBefore = cartOnly && alreadyWarned(conversation, [...cannotCheck, ...chatRules.uncheckedDiets, ...halalOrKosherIn(modelReply)])
+  const warns = unprovenNotice !== null || !toldBefore && (cannotCheck.length > 0 && !(serversWarning && finalReply.includes(serversWarning)))
   if (!preview && !chatRules.unspecified && warns && amountsIn(finalReply).length > 0 && collectDishRefs(toolEvents, finalReply, Infinity).some((dish) => finalReply.includes(dish.name.replace(SIZE_WORDS, '')))) {
     const { text, question } = splitLastQuestion(finalReply)
     if (text) finalReply = text
@@ -1842,7 +1955,7 @@ export async function runGenieTurn(
   const notices = [
     previewAdvisoryNotice(finalReply, preview, profile.defaultBudget, limitPaise),
     falseOrderClaimNotice(replaced ? modelWording : finalReply, (recentOrders?.length ?? 0) > 0, preview !== null, trimmedMessage),
-    aboutFood || cannotCheck.length > chatRules.unsupported.length || (cannotCheck.length > 0 && finalReply !== modelReply) ? uncheckedNotices(modelReply, finalReply) : null,
+    toldBefore ? null : aboutFood || cannotCheck.length > chatRules.unsupported.length || (cannotCheck.length > 0 && finalReply !== modelReply) ? uncheckedNotices(modelReply, finalReply) : null,
     proven.recipe ? noRecipeNotice(replyLanguage(trimmedMessage)) : null,
     unprovenNotice,
     chatRules.unspecified && !finalReply.includes('?') ? whichAllergy(chatRules, trimmedMessage) : null,

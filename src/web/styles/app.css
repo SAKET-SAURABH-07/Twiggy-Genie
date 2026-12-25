@@ -428,7 +428,7 @@ main { padding-bottom: var(--tabbar); }
   .live-cart { display: contents; }
   .live-cart .bill { display: none; }
   .cart-strip { grid-column: 2; grid-row: 1; align-self: start; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 12px max(14px, calc(50% - 390px)) 0; padding: 11px 18px; border: 1px solid var(--yellow-line); border-radius: 16px; background: var(--card); color: var(--text); text-decoration: none; box-shadow: 0 12px 26px -10px rgb(0 0 0 / .8); animation: fade .15s; }
-  .cart-strip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-weight: 400; }
+  .cart-strip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-weight: 400; }
   .genie:has(.cart-strip) .log { padding-top: 80px; }
 }
 @media (max-width: 1080px) {

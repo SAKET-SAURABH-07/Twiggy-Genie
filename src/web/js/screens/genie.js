@@ -44,7 +44,7 @@ const YES_OR_NO = new Set(['Asked whether to save this to the profile', 'Asked w
 
 /** What one step was about, in the customer's words. Built from the request and its result, never from an error code. */
 function describe({ name, arguments: args = {}, ok, summary = '' }) {
-  if (!ok) return 'That didn’t go through.'
+  if (!ok) return NOT_DONE[/^([A-Z_]+):/.exec(summary)?.[1]] ?? 'That didn’t go through.'
   if (name === 'search_restaurants') {
     const found = /Found (\d+)/.exec(summary)?.[1]
     const wanted = [
@@ -60,6 +60,18 @@ function describe({ name, arguments: args = {}, ok, summary = '' }) {
   const items = /^(\d+) item\(s\)(?:, total (₹[\d.,]+))?/.exec(summary)
   if (items) return [plural(Number(items[1]), 'dish', 'dishes'), items[2] && `total ${items[2]}`].filter(Boolean).join(', ')
   return /total (₹[\d.,]+)/.exec(summary)?.[1] ?? ''
+}
+/** Why a step changed nothing, for the reasons a customer can do something about. The code itself is never shown. */
+const NOT_DONE = {
+  CUSTOMER_DID_NOT_ASK: 'Nothing changed. Genie checks with you first.',
+  CUSTOMER_SAID_NOT_YET: 'Nothing prepared, because you said not to order yet.',
+  NO_OTHER_DISH: 'Nothing added, because you asked for no other dish.',
+  ALREADY_ADDED: 'Nothing added. It was in your cart already.',
+  OVER_CUSTOMER_LIMIT: 'Nothing changed. It would go over your limit.',
+  OVER_PRICE_LIMIT: 'Nothing changed. It would go over your limit.',
+  DIETARY_VIOLATION: 'Nothing changed. It doesn’t fit your diet.',
+  ALLERGEN_VIOLATION: 'Nothing changed. It lists something you avoid.',
+  CART_RESTAURANT_MISMATCH: 'Nothing added. Your cart is from another restaurant.',
 }
 /** Set under Developer access. Customers never see tool names or arguments. */
 const showsToolNames = () => { try { return localStorage.getItem('twiggy.toolnames') === 'on' } catch { return false } }
@@ -159,14 +171,18 @@ export function genie(root, { id, query }) {
   /** The steps behind a reply, in plain words. With tool names switched on, the exact calls instead. */
   function trace(turn) {
     const exact = showsToolNames()
-    const calls = turn.calls.filter((c) => c.ok !== undefined && !SERVER_NOTES.has(c.name) && (exact || ACTIVITY[c.name]))
+    const finished = turn.calls.filter((c) => c?.name && typeof c.ok === 'boolean' && !SERVER_NOTES.has(c.name))
+    // Trying the same thing again with the same outcome is one step to a customer, not five.
+    const steps = finished.flatMap((c) => (ACTIVITY[c.name] ? [{ ok: c.ok, label: ACTIVITY[c.name][c.ok ? 1 : 0], detail: describe(c) }] : []))
+      .filter((s, i, all) => s.label !== all[i - 1]?.label || s.detail !== all[i - 1]?.detail)
+    const calls = exact ? finished : steps
     if (calls.length === 0) return ''
     const step = (c) => {
-      if (!exact) return html`<li class="${!c.ok && 'failed'}"><b>${ACTIVITY[c.name][c.ok ? 1 : 0]}</b><small>${describe(c)}</small></li>`
+      if (!exact) return html`<li class="${!c.ok && 'failed'}"><b>${c.label}</b>${c.detail && html`<small>${c.detail}</small>`}</li>`
       const args = Object.entries(c.arguments ?? {}).map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`).join(', ')
       return html`<li class="${!c.ok && 'failed'}"><code>${c.name}</code>${args && html` <span>${args}</span>`}<small>${c.ok ? '' : 'Refused. '}${c.summary}</small></li>`
     }
-    return html`<details class="trace" ${turn.traceOpen && html`open`} data-turn="${turns.indexOf(turn)}"><summary>${exact ? plural(calls.length, 'tool call') : `How Genie got here: ${plural(calls.length, 'step')}`}</summary><ol>${calls.map(step)}</ol></details>`
+    return html`<details class="trace" ${turn.traceOpen && html`open`} data-turn="${turns.indexOf(turn)}"><summary>${exact ? plural(calls.length, 'tool call') : `How Genie got here: ${plural(calls.length, 'step')}`}</summary>${turn.traceOpen && html`<ol>${calls.map(step)}</ol>`}</details>`
   }
   /** A live card in the chat for an order: each step appears as the server pushes it. */
   function orderCard(turn) {
@@ -245,7 +261,8 @@ export function genie(root, { id, query }) {
   function fromSaved(messages) {
     const list = []
     for (const m of messages) {
-      const placed = m.toolCalls?.find?.((c) => c.name === 'order_placed')
+      const calls = Array.isArray(m.toolCalls) ? m.toolCalls.filter((c) => c?.name) : []
+      const placed = calls.find((c) => c.name === 'order_placed')
       if (m.role === 'user') list.push({ user: m.content, calls: [], text: '', done: true })
       else if (placed) {
         // Placed from chat: the reply answers the customer's "yes". Placed elsewhere: a note of its own.
@@ -253,7 +270,7 @@ export function genie(root, { id, query }) {
         if (answered) Object.assign(answered, { text: m.content, orderId: placed.orderId })
         else list.push({ orderId: placed.orderId, calls: [], done: true })
       }
-      else if (list.at(-1)?.user && !list.at(-1).text && !list.at(-1).orderId) Object.assign(list.at(-1), { text: m.content, calls: (m.toolCalls ?? []).map((c) => ({ ...c })) })
+      else if (list.at(-1)?.user && !list.at(-1).text && !list.at(-1).orderId) Object.assign(list.at(-1), { text: m.content, calls: calls.map((c) => ({ ...c })) })
       else list.push({ calls: [], text: m.content, done: true })
     }
     return list
@@ -412,7 +429,7 @@ export function genie(root, { id, query }) {
   box.addEventListener('keydown', onKey)
   box.addEventListener('input', grow)
   // Redraws must not close a trace someone has opened.
-  log.addEventListener('toggle', (event) => { const t = turns[event.target.dataset?.turn]; if (t) t.traceOpen = event.target.open }, true)
+  log.addEventListener('toggle', (event) => { const t = turns[event.target.dataset?.turn]; if (t && Boolean(t.traceOpen) !== event.target.open) { t.traceOpen = event.target.open; drawTurn(t) } }, true)
   const closeHistory = () => { if (!roomForHistory() && earlier()?.open) { earlier().open = false; return true } }
   const onPress = (event) => { if (!event.target.closest('.earlier')) closeHistory() }
   const onEscape = (event) => { if (event.key === 'Escape' && closeHistory()) earlier().querySelector('summary').focus() }

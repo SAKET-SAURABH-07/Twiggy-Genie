@@ -1,5 +1,21 @@
 # Changelog
 
+## Changing the cart by chat (25 December 2026)
+
+No API, database or MCP tool change. New file `src/domain/cart-request.ts`; the rest is in the Genie service, its guards, the chat rules and the chat screen.
+
+### Fixed
+- **A clear "quantity 2 kar do" was refused again and again.** Any "mat" in a message ("order place mat karna") made the server read all of it as "do not change anything", and a stated quantity counted only if the message also named the dish. Now only the part it belongs to is held back.
+- **A quantity is set, not added.** Whichever tool and number the model chooses, and however often it calls, a dish ends at the quantity the customer's words give. If the model calls nothing, the server makes the change itself. A refusal for diet, allergy or limit still stands, and Genie cannot call it done.
+- "Order place mat karna" prepares nothing and asks nothing. "Koi nayi dish add mat karna" lets no other dish in.
+- After "₹306 theek hai", the quantity that was over the limit is applied. A plain yes still never raises a limit.
+- **"My preferences and saved allergies" was read as allergies to "preferences" and "saved"**, so every reply carried a warning about them. A real allergy named beside such words is still kept.
+- **The allergy warning could appear twice, followed by a sentence about traces.** The model copied the server's warning from the conversation, and the server took the copy for a promise about food. Copies are now taken out before the checks.
+- The warning is shown with every new dish, search, allergy question and prepared order, but not repeated when only a quantity in the cart changes. The separate yes before such an order is unchanged.
+- **"How Genie got here" could hold entries without text.** Its list exists only while it is open, repeated attempts count once, a refused step says why in plain words, and broken records are left out. One of those could also stop a saved chat from opening.
+- An allergy saved by Genie could be missing from an Account page opened at the same moment, and the next Save there would have removed it.
+- A press of + or − made while the one before it was still being sent could be lost.
+
 ## Interaction audit (25 December 2026)
 
 Only `src/web` and its tests changed: no API, database, MCP or safety rule.

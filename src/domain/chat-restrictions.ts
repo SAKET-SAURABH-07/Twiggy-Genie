@@ -143,6 +143,12 @@ const STOP = set(`so please pls but because can could what show find get give or
 /** Words before "allergy" that do not name a food. */
 const NOT_A_NAME = set(`food foods severe serious bad mild known other another certain few multiple many several skin seasonal got new real big slight
   terrible life threatening into go goes went bahut thodi khane something anything stuff its about remember have had having because of regarding note there everything`)
+/**
+ * Words that describe an allergy or stand beside it in a list: "my preferences and saved allergies". They name
+ * nothing to avoid, so they are stepped over, and a food named before them still counts.
+ */
+const DESCRIBES = set(`saved existing listed recorded stored registered declared current usual personal preference preferences dietary diet diets profile requirement requirements
+  restriction restrictions setting settings detail details information budget address city location name rule rules`)
 /** "Another allergy" is one besides those already named. */
 const ANOTHER = set('another other others more second')
 const DISH_WORDS = set(`biryani biryanis curry masala chicken mutton rice fry fried roll paratha dosa chikki salad tikka bowl noodles kathi thali pav bhaji puri
@@ -397,6 +403,14 @@ function foodsBefore(words: string[], before: number, any: boolean): Foods {
   let at = before - 1
   while (at >= 0 && LINKS_BEFORE.has(words[at]!)) at--
   for (let first = true; at >= 0; first = false) {
+    if (any && DESCRIBES.has(words[at]!)) {
+      while (at >= 0 && DESCRIBES.has(words[at]!)) at--
+      const listed = JOIN.has(words[at] ?? '')
+      while (JOIN.has(words[at] ?? '')) at--
+      if (at < 0 || (!listed && !foodAt(words, at) && !UNCHECKED.has(words[at]!) && !OTHER_FOODS.has(words[at]!))) break
+      // More of the list, or the verb before it: "my kiwi and saved allergies", "apply saved preferences and allergies".
+      if (DESCRIBES.has(words[at]!)) continue
+    }
     const length = [3, 2, 1].find((n) => at - n + 1 >= 0 && foodAt(words, at - n + 1)?.length === n)
     if (length) {
       const { word, allergens } = foodAt(words, at - length + 1)!

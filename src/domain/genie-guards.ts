@@ -1,3 +1,4 @@
+import { heldBackIn, quantitiesWanted, quantityChangesIn, quantityOffered } from './cart-request.ts'
 import { allergensNamed } from './chat-restrictions.ts'
 import { allergensFor } from './guardrails.ts'
 import { DELIVERY_FEE_PAISE, displayRupees, parseMoneyToPaise } from './money.ts'
@@ -86,6 +87,9 @@ function statedLimits(text: string): number[] {
 
 function acceptedAmount(text: string): number | null {
   const paise = (whole: string, part = '') => Math.round(Number(`${whole.replace(/,/g, '')}${part}`) * 100)
+  // "₹306 theek hai, order place mat karna" agrees to the amount. Only the order is held back.
+  const held = heldBackIn(text.toLowerCase())
+  if (held.noOrder || held.noNewDish) text = held.rest
   if (NEGATES.test(text) || UNSURE.test(text)) return null
   // "Yes, place the ₹302 order": nothing but a yes, with the amount named.
   if (isClearYes(text)) {
@@ -208,7 +212,7 @@ export function redactUnknownIds(reply: string, knownText: string): string {
   return reply.replace(UUID, (id) => (known.includes(id.toLowerCase()) ? id.slice(0, 8).toUpperCase() : '(number unavailable)'))
 }
 
-const HINGLISH_WORDS = /\b(hai|hain|kya|kuch|mujhe|mera|meri|chahiye|karo|kardo|kar do|dikhao|batao|bhai|yaar|nahi|nahin|aur|wala|wali|andar|jaldi|khana|bhook|teekha|meetha|thoda|zyada|kitna|kitne|kahan|abhi|haan|ek|do plate|lao|bhejo)\b/gi
+const HINGLISH_WORDS = /\b(hai|hain|kya|kuch|mujhe|mera|meri|chahiye|karo|kardo|kar do|dikhao|batao|bhai|yaar|nahi|nahin|aur|wala|wali|andar|jaldi|khana|bhook|teekha|meetha|thoda|zyada|kitna|kitne|kahan|abhi|haan|ek|do plate|lao|bhejo|mat|nayi|naya|karna|kam|theek|rakho|hatao|hata do|kar dijiye|ki|ko|mein)\b/gi
 
 export type ReplyLanguage = 'English' | 'Hinglish' | 'Hindi'
 
@@ -427,6 +431,24 @@ const clausesOf = (text: string) => text.split(/[,.;:!?।\n–—]+|\s-\s|\b(?:
 /** The last question in a reply, or null. */
 const lastQuestion = (reply: string) => reply.split(/(?<=[?？])|(?<=[.!।])\s+|\n+/).findLast((sentence) => /[?？]/.test(sentence))?.toLowerCase() ?? null
 
+/** What the customer said must not happen yet, whatever else the message asks for. */
+export function heldBack(message: string): { noOrder: boolean; noNewDish: boolean } {
+  const { rest, noOrder, noNewDish } = heldBackIn(plainText(message))
+  // "Prepare it, but don't place it" still wants the order prepared.
+  return { noOrder: noOrder && !/\b(?:preview|prepare|review|taiyaar|taiyar)\b|तैयार/.test(rest), noNewDish }
+}
+
+/** The exact quantity each dish in the cart should end this turn with. Empty unless the customer's own words say it. */
+export function quantitiesAsked(message: string, previousReply: string | null, items: Array<{ dishId: string; name: string; quantity: number }>, most: number): Map<string, number> {
+  const text = plainText(message)
+  const changes = quantityChangesIn(text)
+  const offered = changes.length === 0 && AGREES.test(text) && !NEGATES.test(heldBackIn(text).rest) && !/[?？]|\d/.test(text) && previousReply ? quantityOffered(lastQuestion(previousReply)) : null
+  return quantitiesWanted(offered ? [offered] : changes, items, namesDish, most)
+}
+
+/** The total a message agrees to pay: "₹306 is fine". */
+export const amountAgreed = (message: string): number | null => acceptedAmount(plainText(message))
+
 /** `history` is the conversation before this message, oldest first. */
 export function orderIntent(message: string, context: { hasCart: boolean; hasShown: boolean; history: ChatRow[] }): OrderIntent {
   const { hasCart, hasShown, history } = context
@@ -435,9 +457,19 @@ export function orderIntent(message: string, context: { hasCart: boolean; hasSho
   const says = (patterns: RegExp[]) => clauses.some((clause) => patterns.some((pattern) => pattern.test(clause)))
   const asks = clauses.some((clause) => ASKS.test(clause))
 
-  if (NOT_YET.test(text) || /\bcancel (?:\w+ ){0,2}order\b/.test(text)) return 'browse'
+  if (/\bcancel (?:\w+ ){0,2}order\b/.test(text)) return 'browse'
+  if (NOT_YET.test(text)) {
+    // "Quantity 2 kar do, order place mat karna" holds back the order, not the change it asks for. Only a clear
+    // request survives: "I want a dosa, don't order yet" is still answered with a question.
+    const { rest } = heldBackIn(text)
+    const asked = rest !== text && rest !== '' && !NOT_YET.test(rest) ? orderIntent(rest, context) : 'browse'
+    return asked === 'order' || asked === 'remove' ? asked : 'browse'
+  }
   // "Place the order" with an empty cart asks for something that does not exist.
   if (says(REQUESTS)) return 'order'
+  // "Quantity 2 kar do", "Bhel Puri 1 kar do", "ek kam kar do"
+  const quantities = hasCart ? quantityChangesIn(text) : []
+  if (quantities.length > 0) return quantities.every((change) => change.kind === 'fewer') ? 'remove' : 'order'
   const changes = says(CHANGES)
   if (changes && (hasCart || (hasShown && !/\b(?:less|more|cheaper|spicier|milder)\b/.test(text)))) return 'order'
   if (says(REMOVALS)) return hasCart ? 'remove' : 'unclear'
@@ -449,7 +481,7 @@ export function orderIntent(message: string, context: { hasCart: boolean; hasSho
 
   const last = history.at(-1)
   const question = last?.role === 'assistant' ? lastQuestion(last.content) : null
-  if (question !== null && (AGREES.test(text) || acceptedAmount(plainText(message)) !== null) && OFFERS.test(question)) return 'order'
+  if (question !== null && (AGREES.test(text) || acceptedAmount(plainText(message)) !== null) && (OFFERS.test(question) || (hasCart && quantityOffered(question) !== null))) return 'order'
   if (question !== null && !changes && !AGREES.test(text) && !DECLINES.test(text) && continuesAnOrder(history)) return 'order'
 
   // A wish in Hindi script cannot be compared with dish names, which are in Latin letters.
@@ -779,7 +811,7 @@ const NO_REACTION = /(?:n['’]t|\bnot|\bnever|\bno|\bwithout)\b[^.!?,;]{0,30}\b
 /** "I can't say it is safe" and "not safe for you" promise nothing. */
 const DOUBTS = /(?:n['’]t|\b(?:not|never|cannot|unable))\b(?:\s+(?!(?:and|so|but|because|worry)\b)[\p{L}'’]+){0,6}?\s+(?:safe|suitable|fine|good|okay)\b|\bunsafe\b(?<!\bnot unsafe)|(?:safe|surakshit|theek|thik|सुरक्षित|ठीक)\s+(?:nahi+n?|nhi|नहीं)/iu
 /** What someone says they cannot tell is no claim, up to the end of that clause. */
-const CANNOT_TELL = /(?:\bcan(?:['’]t|not)|\bcouldn['’]t|\bunable to|\bnot able to|\bdon['’]t|\bdo not|\bdoesn['’]t|\bdoes not|\bno way to)\s+(?:\p{L}+\s+)?(?:say|promise|guarantee|confirm|know|sure|tell|rule|show|check|verify|prove|be sure|be certain)\b[^,;.!?]*|\bwhether\b[^,;.!?]*|(?:nahi+n?|nhi|नहीं)\s+(?:keh?|kah|bata|bol|check|jaan|pata|कह|बता|बोल|जान|पता)[^,;.!?।]*|(?:pata|check|पता|चेक)\s+(?:nahi+n?|नहीं)[^,;.!?।]*/giu
+const CANNOT_TELL = /(?:\bcan(?:['’]t|not)|\bcouldn['’]t|\bunable to|\bnot able to|\bdon['’]t|\bdo not|\bdoesn['’]t|\bdoes not|\bno way to)\s+(?:\p{L}+\s+)?(?:say|promise|guarantee|confirm|know|sure|tell|rule|show|check|verify|prove|be sure|be certain)\b[^,;.!?]*|\bwhether\b[^,;.!?]*|(?:(?:safe|surakshit|सुरक्षित)\s+)?(?:nahi+n?|nhi|नहीं)\s+(?:keh?|kah|bata|bol|check|jaan|pata|कह|बता|बोल|जान|पता)[^,;.!?।]*|(?:pata|check|पता|चेक)\s+(?:nahi+n?|नहीं)[^,;.!?।]*/giu
 /** "No peanut-free desserts found" says there are none, not that one is. */
 const NONE_SUCH = /(?:\b(?:no|not|never|none of (?:these|them|the \p{L}+) (?:are|is))|n['’]t)\s+(?:(?!(?:is|are|it|its|it['’]s|this|these|they|that|worry|worries)\s)\p{L}+\s+){0,3}?\p{L}+[- ]free\b/giu
 /** A fact about the labels. "The listed dishes" is only a way to point at them. */
@@ -968,6 +1000,34 @@ export const tracesNotice = (language: ReplyLanguage) => language === 'English'
   ? "The restaurant data can't rule out traces, so please ask the restaurant."
   : 'Restaurant ka data traces ke baare mein nahi batata, isliye restaurant se pooch lijiye.'
 
+/** The fixed warnings above and in the Genie service, in case a model copies one out of the conversation. */
+const SERVER_NOTICES = [
+  /Main dishes ko [^:\n]{1,200} ke liye check nahi kar sakta: restaurant ke data mein yeh jaankari nahi hai\.(?:\s+Isliye kisi dish ko safe nahi keh sakta, aur order se pehle aapse dobara poochunga\.)?(?:\s+(?:Ingredients aur cross-contact ke liye r|R)estaurant se pooch lijiye\.)?/g,
+  /I can['’]t check dishes for [^:\n]{1,200}: the restaurant data doesn['’]t cover it\.(?:\s+So I can['’]t call any dish safe, and I['’]ll ask you again before placing an order\.)?(?:\s+Please (?:contact the restaurant to check the ingredients and cross-contact|ask the restaurant)\.)?/g,
+  /The restaurant data can['’]t rule out traces, so please ask the restaurant\./g,
+  /Restaurant ka data traces ke baare mein nahi batata, isliye restaurant se pooch lijiye\./g,
+]
+/**
+ * A model's reply without the server's own warnings. The server alone decides when one is needed and adds it once;
+ * a copy would otherwise be read as the model's own promise about the food, and the warning shown twice.
+ */
+export function withoutServerNotices(reply: string): string {
+  const text = SERVER_NOTICES.reduce((left, notice) => left.replace(notice, ''), reply)
+  return text === reply ? reply : text.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim() || reply
+}
+
+/** The cart as it is now, worded in code. */
+export function cartNowText(cart: { items: Array<{ name: string; quantity: number }>; restaurant: string; totalPaise: number }, language: ReplyLanguage): string {
+  const say = (English: string, Hinglish: string, Hindi: string) => ({ English, Hinglish, Hindi })[language]
+  if (cart.items.length === 0) return say('Your cart is empty.', 'Aapka cart khaali hai.', 'आपका कार्ट खाली है।')
+  const [what, total] = [cart.items.map((i) => `${i.quantity} × ${i.name}`).join(', '), shortRupees(cart.totalPaise)]
+  return say(
+    `Your cart has ${what} from ${cart.restaurant}, ${total} with delivery.`,
+    `Aapke cart mein ${cart.restaurant} se ${what} hai, delivery samet ${total}.`,
+    `आपके कार्ट में ${cart.restaurant} से ${what} है, डिलीवरी सहित ${total}।`,
+  )
+}
+
 /** The server's own answers to such questions, so the dishes they were about can still be found. */
 export const isIngredientAnswer = (reply: string) => /^(?:I can't check dishes for|Main dishes ko .+ ke liye check nahi|[A-Z][a-z ]+ (?:is|isn't) listed for|In dishes mein |I don't have full ingredient lists|Mere paas poori ingredient list)/.test(reply)
 
@@ -1058,15 +1118,8 @@ export function incompleteReplyText(facts: TurnFacts, language: ReplyLanguage): 
   }
   if (cart === 'unknown') {
     parts.push(say("I couldn't read your cart just now, so please check it before ordering.", 'Aapka cart abhi nahi dikh raha, order se pehle use dekh lijiye.', 'आपका कार्ट अभी नहीं दिख रहा, ऑर्डर से पहले उसे देख लीजिए।'))
-  } else if (cart && cart.items.length > 0) {
-    const [what, total] = [list(cart.items), shortRupees(cart.totalPaise)]
-    parts.push(say(
-      `Your cart has ${what} from ${cart.restaurant}, ${total} with delivery.`,
-      `Aapke cart mein ${cart.restaurant} se ${what} hai, delivery samet ${total}.`,
-      `आपके कार्ट में ${cart.restaurant} से ${what} है, डिलीवरी सहित ${total}।`,
-    ))
   } else if (cart) {
-    parts.push(say('Your cart is empty.', 'Aapka cart khaali hai.', 'आपका कार्ट खाली है।'))
+    parts.push(cartNowText(cart, language))
   } else if (!facts.filtered && !facts.warning && !facts.aboutIngredients && !order && !orders && dishes.length > 0) {
     const lines = dishes.map((d) => `- ${d.name} ${say('at', '-', '-')} ${d.restaurant}, ${shortRupees(d.pricePaise)}`)
     return [
