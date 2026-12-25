@@ -1,0 +1,1 @@
+ALTER TABLE "order_confirmations" ALTER COLUMN "snapshot_hash" DROP NOT NULL;

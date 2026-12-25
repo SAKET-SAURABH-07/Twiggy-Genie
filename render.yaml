@@ -1,0 +1,38 @@
+# Render blueprint. No secret values belong in this file; `sync: false` means "enter it in the dashboard".
+#
+# The database is deliberately not on Render: its free PostgreSQL is deleted after 30 days, and the live
+# link must work until 31 January. Create a free Neon project and paste its DIRECT connection string
+# (switch "Connection pooling" off; the app keeps its own small pool) as DATABASE_URL.
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: docker
+    plan: free
+    # Migrations and the catalogue seed are safe to repeat, so every start brings the database up to date.
+    dockerCommand: sh -c "node dist/db/migrate.js && node dist/db/seed-cli.js && exec node dist/server/index.js"
+    # /health, not /health/ready: asking the database every few seconds would keep a free Neon database
+    # awake all month and use up its allowance.
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: ALLOWED_ORIGINS # this service's own https URL
+        sync: false
+      - key: LLM_PROVIDER
+        value: sarvam
+      - key: SARVAM_API_KEY # Genie and voice
+        sync: false
+      - key: SARVAM_REASONING_EFFORT
+        value: low
+      # preview_order then place_order completes an order over MCP, as the brief's contract describes.
+      - key: MCP_PLACE_ORDER_CONSENT
+        value: client
+      # The order-status simulator from the brief: one step a minute, labelled as simulated.
+      - key: SIMULATOR_ENABLED
+        value: "true"
+      - key: SIMULATOR_ALLOW_IN_PROD
+        value: "true"
+      - key: SIMULATOR_SECRET
+        generateValue: true
+      - key: SIMULATOR_AUTO_ADVANCE_SECONDS
+        value: "60"

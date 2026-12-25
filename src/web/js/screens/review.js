@@ -1,0 +1,125 @@
+// The only place an order can be placed. Genie and MCP clients prepare; the customer confirms here.
+import { backend } from '../api.js'
+import { emptyState, errorState, previewBill } from '../components.js'
+import { busy, html, onActions, paint, toast } from '../dom.js'
+import { refreshCart, tabMemory } from '../store.js'
+import { rupees } from '../format.js'
+
+const EXPLAIN = {
+  CART_CHANGED: 'Your cart changed after this price was locked.',
+  SNAPSHOT_MISMATCH: 'A price or detail changed since this was prepared.',
+  CONFIRMATION_EXPIRED: 'This price was held for 10 minutes and has expired.',
+  RESTAURANT_CLOSED: 'The restaurant has just closed.',
+}
+
+export function review(root, { id }) {
+  let order = null
+  let error = null
+  let accepted = false
+  let timer = null
+  const note = tabMemory.get('note')
+
+  const secondsLeft = () => Math.max(0, Math.floor((new Date(order.expiresAt) - Date.now()) / 1000))
+  const holdText = () => {
+    const s = secondsLeft()
+    return s > 0 ? `Price held for ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'This price has expired'
+  }
+
+  function draw() {
+    if (error) return paint(root, html`<div class="page narrow"><h1>Review your order</h1>${errorState(error)}</div>`)
+    if (!order) return paint(root, html`<div class="page narrow"><h1>Review your order</h1><div class="skeleton tall"></div></div>`)
+    if (order.state === 'EXPIRED' || order.problem || secondsLeft() === 0) {
+      return paint(root, html`<div class="page narrow"><h1>Review your order</h1>
+        ${emptyState('This needs a fresh look', `${order.problem ?? EXPLAIN.CONFIRMATION_EXPIRED} Nothing has been ordered.`,
+          html`<button class="btn" data-action="fresh">Check again with today’s prices</button><a class="btn secondary" href="#/cart">Back to cart</a>`)}</div>`)
+    }
+    const { restaurant, delivery_address: address, delivery_city: city } = order.snapshot
+    paint(root, html`<div class="page narrow"><a class="crumb" href="#/cart">Back to cart</a>
+      <h1>Review your order</h1><p class="muted">Nothing is ordered until you confirm.</p>
+      ${previewBill(order, restaurant.name, `About ${restaurant.eta_minutes} min: ${restaurant.prep_minutes} to cook, ${restaurant.travel_minutes} to reach you`, html`
+        <div class="bill-row"><span><small>Delivering to</small>${address}, ${city}</span></div>
+        ${note && html`<div class="bill-row"><span><small>Note</small>${note}</span></div>`}
+        ${order.highValue && html`<label class="large-order"><input type="checkbox" data-large ${accepted && html`checked`}><span>This is a large order. I’m happy to confirm a total above ₹2,000.</span></label>`}
+        <button class="btn wide big" data-action="confirm" ${order.highValue && !accepted && html`disabled`}>Confirm order · ${rupees(order.totalPaise)}</button>
+        <p class="bill-note centre" data-hold>${holdText()}</p>`)}
+      <p class="muted centre">You can cancel until the kitchen starts cooking.</p></div>`)
+  }
+
+  async function load() {
+    error = null
+    draw()
+    try {
+      order = id ? await backend.confirmation(id) : await backend.preview()
+      if (order.orderId) return location.replace(`#/orders/${order.orderId}`)
+    } catch (failure) {
+      if (failure.code === 'CONFIRMATION_NOT_FOUND') {
+        // Editing the cart withdraws a prepared order, so an old link leads here.
+        order = { state: 'EXPIRED', problem: 'This prepared order is no longer available.' }
+      } else error = failure
+    }
+    if (!root.isConnected) return
+    draw()
+    clearInterval(timer)
+    if (order?.expiresAt && order.state !== 'EXPIRED') timer = setInterval(tick, 1000)
+  }
+  function tick() {
+    const hold = root.querySelector('[data-hold]')
+    if (!hold) return
+    hold.textContent = holdText()
+    if (secondsLeft() === 0) { clearInterval(timer); draw() }
+  }
+  const finished = async (orderId) => {
+    tabMemory.set('note', null)
+    tabMemory.set(`chat.${order.confirmationId}`, null)
+    await refreshCart().catch(() => {})
+    location.replace(`#/orders/${orderId}?new=1`)
+  }
+
+  async function confirm() {
+    const { confirmationId, snapshotHash, highValue } = order
+    try {
+      await backend.approve(confirmationId, 'NORMAL', snapshotHash)
+      if (highValue && accepted) await backend.approve(confirmationId, 'HIGH_VALUE', snapshotHash)
+      const conversationId = tabMemory.get(`chat.${confirmationId}`)
+      const { order: placed } = await backend.placeOrder({
+        confirmationId,
+        // The same key on every retry, so a lost reply can never turn into a second order.
+        idempotencyKey: `web-${confirmationId}`,
+        ...(note ? { deliveryInstructions: note } : {}),
+        ...(conversationId ? { conversationId } : {}),
+      })
+      await finished(placed.id)
+    } catch (failure) {
+      // The order may have gone through even though the answer was lost: ask before saying anything.
+      const state = await backend.confirmation(confirmationId).catch(() => null)
+      if (state?.orderId) return finished(state.orderId)
+      if (EXPLAIN[failure.code]) {
+        order.problem = EXPLAIN[failure.code]
+        draw()
+      } else {
+        toast(failure.code === 'NETWORK' ? 'We couldn’t reach the server, so we don’t know yet if this went through. Confirm again: it can’t place the order twice.' : failure.message)
+      }
+    }
+  }
+
+  load()
+  const onChange = (event) => {
+    if (!event.target.matches('[data-large]')) return
+    accepted = event.target.checked
+    root.querySelector('[data-action=confirm]').disabled = !accepted
+  }
+  root.addEventListener('change', onChange)
+  const off = onActions(root, {
+    retry: load,
+    confirm: (el) => busy(el, 'Placing your order…', confirm),
+    fresh: (el) => busy(el, 'Checking…', async () => {
+      try {
+        location.replace(`#/review/${(await backend.preview()).confirmationId}`)
+      } catch (failure) {
+        toast(failure.message)
+        location.hash = '#/cart'
+      }
+    }),
+  })
+  return () => { clearInterval(timer); off() }
+}

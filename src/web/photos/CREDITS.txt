@@ -1,0 +1,2 @@
+Photos are from Unsplash (https://unsplash.com/license) and are illustrative: the supplied dataset has
+no pictures. Dishes without a fair match show a plain tile instead of a misleading photo.

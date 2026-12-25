@@ -1,0 +1,369 @@
+import { backend } from '../api.js'
+import { addDish } from '../cart-actions.js'
+import { cartBill, foodMark, icons, previewBill } from '../components.js'
+import { busy, html, onActions, paint, toast } from '../dom.js'
+import { DIET_SHORT, dishParts, hourInIndia, orderNumber, plural, rupees, spice, STATUS, time, when } from '../format.js'
+import { streamTurn } from '../genie-stream.js'
+import { dishPhoto } from '../photos.js'
+import { onOrderUpdate, onReconnect } from '../live.js'
+import { listen, speak, stopSpeaking, voiceSupport } from '../voice.js'
+import { refreshCart, setCart, store, subscribe, tabMemory } from '../store.js'
+
+/** What Genie did, in plain words. Tools without a line here stay out of sight. */
+const ACTIVITY = {
+  search_restaurants: ['Looking through restaurants', 'Looked through restaurants'],
+  get_menu: ['Reading the menu', 'Read the menu'],
+  add_to_cart: ['Adding to your cart', 'Added to your cart'],
+  update_cart_item: ['Updating your cart', 'Updated your cart'],
+  clear_cart: ['Clearing your cart', 'Cleared your cart'],
+  view_cart: ['Checking your cart', 'Checked your cart'],
+  preview_order: ['Preparing your order', 'Prepared your order for review'],
+  track_order: ['Checking your order', 'Checked your order'],
+  list_orders: ['Checking your orders', 'Checked your orders'],
+  cancel_order: ['Cancelling your order', 'Cancelled your order'],
+  get_usual_order: ['Looking up your usual', 'Looked up your usual'],
+  place_order: ['Placing your order', 'Checked your yes'],
+}
+
+/** Provider problems in the customer's words; anything else already reads well from the server. */
+const PLAIN_ERRORS = {
+  LLM_NOT_CONFIGURED: 'Genie isn’t available right now. You can still browse and order as usual.',
+  LLM_RATE_LIMITED: 'Genie is very busy right now. Please try again in a minute.',
+  LLM_TIMEOUT: 'Genie took too long to answer. Please try again.',
+}
+const plainError = (error) => PLAIN_ERRORS[error?.code] ?? error?.message ?? 'Genie couldn’t finish that. Please try again.'
+
+function starters(ideas) {
+  const hour = hourInIndia()
+  const meal = hour < 11 ? 'A light South Indian breakfast' : hour < 16 ? 'A filling lunch under ₹300' : hour < 19 ? 'An evening snack, something chatpata' : 'Dinner for two, nothing too spicy'
+  const first = ideas?.usual?.dishes.length ? `My usual from ${ideas.usual.restaurant.name}` : null
+  const rain = ideas?.now.basis === 'time_and_weather' && ideas.now.weather.kind === 'rain' ? 'It’s raining. Something hot and crisp please' : null
+  return [first, rain ?? meal, 'Something spicy that arrives within 30 minutes', 'Kuch teekha khana hai, 300 ke andar'].filter(Boolean).slice(0, 4)
+}
+
+/** Bold, bullets and paragraphs only. Everything goes through html`...`, so it is always escaped. */
+function richText(text) {
+  const inline = (line) => line.split(/(\*\*[^*]+\*\*)/).map((part) => (part.startsWith('**') && part.endsWith('**') ? html`<b>${part.slice(2, -2)}</b>` : part.replace(/[*`]/g, '')))
+  const broken = (lines) => lines.map((l, i) => [i > 0 && html`<br>`, inline(l)])
+  const blocks = []
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (!line) { blocks.push({ kind: 'gap' }); continue }
+    const item = /^(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line)
+    const last = blocks.at(-1)
+    if (item) {
+      if (last?.kind === 'list') last.items.push([item[1]])
+      else blocks.push({ kind: 'list', items: [[item[1]]] })
+    } else if (last?.kind === 'list' && /^\s/.test(raw)) last.items.at(-1).push(line)
+    else if (last?.kind === 'text') last.lines.push(line)
+    else blocks.push({ kind: 'text', lines: [line.replace(/^#+\s*/, '')] })
+  }
+  return blocks.map((b) => b.kind === 'list' ? html`<ul>${b.items.map((lines) => html`<li>${broken(lines)}</li>`)}</ul>`
+    : b.kind === 'text' ? html`<p>${broken(b.lines)}</p>` : '')
+}
+
+/** Real dishes from this turn's search results that the reply mentions, offered as one-tap cards. */
+function dishesInReply(turn) {
+  const best = new Map()
+  const reply = turn.text.toLowerCase()
+  for (const call of turn.calls) {
+    const list = call.name === 'search_restaurants' ? (call.result?.restaurants ?? []).flatMap((r) => (r.matchingDishes ?? []).map((d) => ({ ...d, restaurantId: r.id, restaurantName: r.name, open: r.isOrderable })))
+      : call.name === 'get_menu' ? (call.result?.items ?? []).map((d) => ({ ...d, restaurantName: call.result.restaurant.name, open: call.result.restaurant.isOrderable })) : []
+    for (const dish of list) {
+      const { dish: name, option } = dishParts(dish.name)
+      if (!dish.open || !reply.includes(name.toLowerCase()) || !reply.includes(dish.restaurantName.toLowerCase())) continue
+      // Several sizes share a name, so pick the one whose size and price Genie actually wrote.
+      const score = (option !== 'Classic' && reply.includes(dish.name.toLowerCase()) ? 1 : 0) + (reply.includes(`₹${Math.trunc(dish.pricePaise / 100)}`) ? 2 : 0)
+      const key = `${dish.restaurantId}|${name}`
+      if (score > 0 && score > (best.get(key)?.score ?? 0)) best.set(key, { dish, score })
+    }
+  }
+  return [...best.values()].map((entry) => entry.dish).slice(0, 4)
+}
+
+export function genie(root, { id }) {
+  let conversationId = id
+  let conversations = []
+  let turns = []
+  let sending = false
+  let loadError = null
+  let controller = null
+  let listening = null
+  let ideas = null
+  let speakReplies = tabMemory.get('speak') === 'on'
+
+  paint(root, html`<div class="genie">
+    <aside class="history" aria-label="Conversations"></aside>
+    <section class="chat"><h1 class="sr">Genie Chat</h1><div class="log" role="log" aria-live="off"></div><p class="sr" role="status" data-announce></p>
+      <form class="composer" data-submit="send"><textarea name="message" rows="1" maxlength="2000" aria-label="Message Genie" placeholder="What do you feel like?"></textarea>
+        <button type="button" class="mic" data-action="mic" aria-label="Speak your request" aria-pressed="false" hidden>${icons.mic}</button>
+        <button type="button" class="mic" data-action="speaker" aria-label="Read replies aloud" aria-pressed="${speakReplies ? 'true' : 'false'}" hidden>${icons.speaker}</button>
+        <button class="btn" data-send>Send</button></form></section>
+    <aside class="live-cart"></aside></div>`)
+  const log = root.querySelector('.log')
+  const box = root.querySelector('textarea')
+  const announce = (text) => { root.querySelector('[data-announce]').textContent = text }
+
+  /** Always shows the real cart, whoever changed it: you, Genie, a friend or another app. */
+  function drawCart() {
+    const cart = store.cart
+    paint(root.querySelector('.live-cart'), !cart?.items.length
+      ? html`<div class="bill"><h2>Your cart</h2><p class="bill-note">Empty for now. It fills up here as you chat.</p></div>`
+      : html`${cartBill(cart, 'Your cart', cart.restaurant?.name, html`<a class="btn wide" href="#/cart">Edit cart</a>`)}
+        <a class="cart-strip" href="#/cart"><b>${plural(cart.items.reduce((n, i) => n + i.quantity, 0), 'item')} · ${rupees(cart.totalPaise)}</b><span>${cart.restaurant?.name}</span></a>`)
+  }
+
+  function drawHistory() {
+    paint(root.querySelector('.history'), html`<button class="btn secondary wide" data-action="new">New conversation</button>
+      ${conversations.length > 0 && html`<details class="earlier" ${window.innerWidth > 900 && html`open`}><summary>Earlier</summary><ul>${conversations.map((c) => html`<li><a href="#/genie/${c.id}" ${c.id === conversationId && html`aria-current="page"`}><span class="clip">${c.title}</span><small>${when(c.updatedAt)}</small></a></li>`)}</ul></details>`}`)
+  }
+
+  function activity(turn) {
+    // Three searches in a row read as one step, not three.
+    const lines = []
+    for (const call of turn.calls) {
+      const words = ACTIVITY[call.name]
+      if (!words) continue
+      const label = call.ok === false ? null : call.ok ? words[1] : `${words[0]}…`
+      if (label && lines.at(-1)?.label !== label) lines.push({ label, busy: call.ok === undefined })
+    }
+    return html`${lines.length > 0 && html`<ul class="activity">${lines.map((l) => html`<li class="${l.busy && 'busy'}">${!l.busy && icons.check}${l.label}</li>`)}</ul>`}${trace(turn)}`
+  }
+  /** The exact tool calls behind a reply, for anyone who wants to look. */
+  function trace(turn) {
+    const calls = turn.calls.filter((c) => c.ok !== undefined && c.name !== 'order_placed')
+    return calls.length > 0 && html`<details class="trace" ${turn.traceOpen && html`open`} data-turn="${turns.indexOf(turn)}"><summary>${plural(calls.length, 'tool call')}</summary><ol>${calls.map((c) => {
+      const args = Object.entries(c.arguments ?? {}).map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`).join(', ')
+      return html`<li class="${!c.ok && 'failed'}"><code>${c.name}</code>${args && html` <span>${args}</span>`}<small>${c.ok ? '' : 'Refused. '}${c.summary}</small></li>`
+    })}</ol></details>`
+  }
+  /** A live card in the chat for an order: each step appears as the server pushes it. */
+  function orderCard(turn) {
+    const { tracking } = turn
+    if (!tracking) return html`<p class="order-placed">${icons.check} Order ${orderNumber(turn.orderId)} placed. <a href="#/orders/${turn.orderId}">Follow it</a></p>`
+    const { order, history } = tracking
+    const active = !['DELIVERED', 'CANCELLED'].includes(order.status)
+    return html`<section class="track-card" aria-label="Order from ${order.restaurantName}"><h3>${STATUS[order.status].title}</h3>
+      <p class="muted">${order.restaurantName} · ${rupees(order.totalPaise)}${active && order.estimatedDeliveryAt && ` · around ${time(order.estimatedDeliveryAt)}`}</p>
+      <ul>${history.map((h) => html`<li><span class="grow">${STATUS[h.toStatus].step}</span><time class="num">${time(h.createdAt)}</time></li>`)}</ul>
+      <p><a href="#/orders/${order.id}">Follow it</a>${history.some((h) => h.simulated) && html` <small class="muted">Demo progress, not a real kitchen</small>`}</p></section>`
+  }
+  function outcome(turn) {
+    if (turn.preview) {
+      const current = turn === turns.at(-1)
+      return html`<div class="turn-card">${previewBill(turn.preview, 'Your order', turn.preview.snapshot.restaurant.name, html`
+        <p class="bill-note">Not ordered yet. About ${turn.preview.snapshot.restaurant.eta_minutes} min once you confirm.</p>
+        ${current && turn.done ? html`<button class="btn wide" data-action="yes">${turn.secondYes ? 'Yes, I’m sure' : 'Yes, place it'}</button><a class="btn secondary wide" href="#/review/${turn.preview.confirmationId}">Review first</a>` : current ? '' : html`<p class="bill-note">Continue below for the latest version.</p>`}`)}</div>`
+    }
+    if (turn.cart?.items.length && turn.changedCart) {
+      return html`<div class="turn-card">${cartBill(turn.cart, 'Your cart', turn.cart.restaurant?.name, turn === turns.at(-1) && html`<a class="btn wide" href="#/cart">View cart</a>`)}</div>`
+    }
+    const dishes = turn.done ? dishesInReply(turn) : []
+    return dishes.length > 0 && html`<ul class="suggestions">${dishes.map((d) => html`<li class="card suggestion">${dishPhoto(d.name)}<div class="grow"><b>${foodMark(d.vegType)}<span>${dishParts(d.name).dish}</span></b>
+      <small>${d.restaurantName}<br>${dishParts(d.name).option} · ${spice(d.spiceLevel)} · ${rupees(d.pricePaise)} · about ${d.etaMinutes} min</small></div>
+      <button class="btn secondary" data-action="add" data-dish="${d.id}" data-restaurant="${d.restaurantId}" data-place="${d.restaurantName}" data-name="${d.name}" aria-label="Add ${d.name} from ${d.restaurantName}">Add</button></li>`)}</ul>`
+  }
+  const turnView = (turn) => html`${turn.user && html`<p class="mine">${turn.user}</p>`}
+    ${turn.orderId && !turn.text ? orderCard(turn) : html`<div class="reply">${activity(turn)}
+      ${turn.text ? richText(turn.text) : !turn.done && !turn.error && html`<p class="thinking">Thinking<span aria-hidden="true">…</span></p>`}${turn.orderId ? orderCard(turn) : outcome(turn)}
+      ${turn.error && html`<div class="note warn" role="alert"><p>${turn.error}</p>${turn === turns.at(-1) && html`<button class="btn secondary" data-action="again">Try again</button>`}</div>`}</div>`}`
+
+  function drawLog({ stick = true } = {}) {
+    if (loadError) return paint(log, html`<div class="empty" role="alert"><h2>That conversation didn’t load</h2><p>${loadError.message}</p><button class="btn secondary" data-action="new">Start a new one</button></div>`)
+    const { profile } = store.user
+    const nearEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 160
+    paint(log, turns.length === 0 ? html`<div class="intro"><h2>What are you in the mood for?</h2>
+      <p class="muted">Genie only suggests food that fits you: ${DIET_SHORT[profile.dietaryPreference]}${profile.allergens.length > 0 && ', with your allergens left out'}. You always confirm the order yourself.</p>
+      <ul class="starters">${starters(ideas).map((s) => html`<li><button class="chip" data-action="starter">${s}</button></li>`)}</ul></div>`
+      : turns.map((turn) => html`<div class="turn">${turnView(turn)}</div>`))
+    if (stick || nearEnd) log.scrollTop = log.scrollHeight
+  }
+  function setSending(value) {
+    sending = value
+    const button = root.querySelector('[data-send]')
+    button.textContent = value ? 'Working…' : 'Send'
+    button.disabled = value
+  }
+
+  function fromSaved(messages) {
+    const list = []
+    for (const m of messages) {
+      const placed = m.toolCalls?.find?.((c) => c.name === 'order_placed')
+      if (m.role === 'user') list.push({ user: m.content, calls: [], text: '', done: true })
+      else if (placed) {
+        // Placed from chat: the reply answers the customer's "yes". Placed elsewhere: a note of its own.
+        const answered = list.at(-1)?.user && !list.at(-1).text && !list.at(-1).orderId ? list.at(-1) : null
+        if (answered) Object.assign(answered, { text: m.content, orderId: placed.orderId })
+        else list.push({ orderId: placed.orderId, calls: [], done: true })
+      }
+      else if (list.at(-1)?.user && !list.at(-1).text && !list.at(-1).orderId) Object.assign(list.at(-1), { text: m.content, calls: (m.toolCalls ?? []).map((c) => ({ ...c })) })
+      else list.push({ calls: [], text: m.content, done: true })
+    }
+    return list
+  }
+  /** Fills in the current status of orders mentioned in a reopened chat. */
+  async function loadTracking() {
+    await Promise.all(turns.filter((t) => t.orderId).map(async (t) => { t.tracking = await backend.track(t.orderId).catch(() => t.tracking) }))
+    if (root.isConnected) drawLog({ stick: false })
+  }
+  const loadConversations = async () => {
+    try { conversations = (await backend.conversations()).conversations } catch { return }
+    if (root.isConnected) drawHistory()
+  }
+
+  /** The server finishes and saves a reply even if the connection drops, so fetch it instead of asking again. */
+  async function recover(turn) {
+    for (let attempt = 0; attempt < 12 && root.isConnected; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 2500))
+      if (!conversationId) break
+      const saved = await backend.conversation(conversationId).then((c) => fromSaved(c.messages), () => null)
+      const last = saved?.at(-1)
+      if (last?.user === turn.user && last.text) {
+        turns = saved
+        await refreshCart().catch(() => {})
+        return true
+      }
+    }
+    return false
+  }
+
+  async function send(message, { spoken = false } = {}) {
+    if (sending || !message.trim()) return
+    stopSpeaking()
+    loadError = null
+    const turn = { user: message.trim(), calls: [], text: '', done: false }
+    turns.push(turn)
+    setSending(true)
+    drawLog()
+    announce('Genie is working on it.')
+    controller = new AbortController()
+    let frame = 0
+    const redraw = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => root.isConnected && drawLog({ stick: false })) }
+    try {
+      const finished = await streamTurn({
+        message: turn.user, conversationId, signal: controller.signal,
+        onEvent: (event) => {
+          if (event.type === 'conversation') conversationId = event.conversationId
+          else if (event.type === 'tool_call') turn.calls.push({ ...event.call })
+          else if (event.type === 'tool_result') {
+            const call = turn.calls.find((c) => c.id === event.call.id)
+            if (call) Object.assign(call, event.call)
+            if (event.call.ok && ['add_to_cart', 'update_cart_item', 'clear_cart'].includes(event.call.name)) turn.changedCart = true
+          } else if (event.type === 'delta') turn.text += event.text
+          else if (event.type === 'cart') { turn.cart = event.cart; setCart(event.cart) }
+          else if (event.type === 'preview') turn.preview = event.preview
+          else if (event.type === 'error') turn.error = plainError(event.error)
+          else if (event.type === 'done') {
+            Object.assign(turn, { done: true, text: event.reply, preview: event.preview, cart: event.cart ?? turn.cart })
+            turn.secondYes = event.preview && event.toolCalls.some((c) => c.name === 'place_order')
+            if (event.order) { turn.orderId = event.order.id; loadTracking() }
+            if (event.cart) setCart(event.cart)
+            if (event.preview) tabMemory.set(`chat.${event.preview.confirmationId}`, conversationId)
+          }
+          redraw()
+        },
+      })
+      if (!finished) {
+        announce('Connection lost. Reconnecting.')
+        if (!(await recover(turn))) turn.error = 'The connection dropped before Genie finished. Your cart is safe.'
+      }
+    } catch (error) {
+      if (error.name === 'AbortError') return
+      turn.error = plainError(error)
+      if (error.code === 'CONVERSATION_NOT_FOUND') conversationId = null
+    } finally {
+      cancelAnimationFrame(frame)
+      if (root.isConnected) {
+        setSending(false)
+        drawLog()
+        announce(turn.error ?? turn.text)
+        if (conversationId && location.hash !== `#/genie/${conversationId}`) history.replaceState(null, '', `#/genie/${conversationId}`)
+        loadConversations()
+        if (window.innerWidth > 900) box.focus()
+        if ((spoken || speakReplies) && turn.text && !turn.error) speak(turn.text).catch((error) => toast(error.message))
+      }
+    }
+  }
+
+  /** Speak, pause, and the words are sent. The reply is then read back. */
+  function toggleMic(button) {
+    if (listening) return listening.stop()
+    stopSpeaking()
+    const label = (text) => { box.placeholder = text; announce(text) }
+    const finish = () => {
+      listening = null
+      button.setAttribute('aria-pressed', 'false')
+      box.placeholder = 'What do you feel like?'
+    }
+    button.setAttribute('aria-pressed', 'true')
+    label('Listening… pause when you’re done')
+    listening = listen({
+      onWorking: () => label('Got it. One moment…'),
+      onError: (message) => { finish(); toast(message) },
+      onText: (text) => {
+        finish()
+        if (!root.isConnected) return
+        if (text) send(text, { spoken: true })
+        else toast('We didn’t hear anything. Please try again or type.')
+      },
+    })
+  }
+  const grow = () => { box.rows = Math.min(5, box.value.split('\n').length + Math.floor(box.value.length / 60)) || 1 }
+  const submit = () => {
+    if (sending) return
+    const message = box.value
+    box.value = ''
+    grow()
+    send(message)
+  }
+
+  drawHistory()
+  drawLog()
+  drawCart()
+  loadConversations()
+  backend.suggestions().then((result) => { ideas = result; if (root.isConnected && turns.length === 0) drawLog() }, () => {})
+  voiceSupport().then(({ input, output }) => {
+    root.querySelector('[data-action=mic]').hidden = !input
+    root.querySelector('[data-action=speaker]').hidden = !output
+  })
+  const stops = [
+    subscribe(drawCart),
+    onReconnect(loadTracking),
+    onOrderUpdate((event) => {
+      const known = turns.filter((t) => t.orderId === event.order.id)
+      known.forEach((t) => { t.tracking = event })
+      // Ordered from the cart or another app while this chat is open: show it here as well.
+      if (known.length === 0 && event.order.status === 'PLACED' && turns.length > 0 && !sending) turns.push({ orderId: event.order.id, tracking: event, calls: [], done: true })
+      drawLog({ stick: false })
+      announce(`${event.order.restaurantName}: ${STATUS[event.order.status].title}`)
+    }),
+  ]
+  if (id) {
+    backend.conversation(id).then((c) => { turns = fromSaved(c.messages); loadTracking() }, (error) => { loadError = error; conversationId = null })
+      .finally(() => root.isConnected && drawLog())
+  }
+  const onKey = (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit() }
+  }
+  box.addEventListener('keydown', onKey)
+  box.addEventListener('input', grow)
+  // Redraws must not close a trace someone has opened.
+  log.addEventListener('toggle', (event) => { const t = turns[event.target.dataset?.turn]; if (t) t.traceOpen = event.target.open }, true)
+  const off = onActions(root, {
+    send: submit,
+    starter: (el) => send(el.textContent),
+    again: () => { const failed = turns.pop(); send(failed.user) },
+    mic: toggleMic,
+    speaker: (el) => {
+      speakReplies = !speakReplies
+      tabMemory.set('speak', speakReplies ? 'on' : null)
+      el.setAttribute('aria-pressed', String(speakReplies))
+      if (!speakReplies) stopSpeaking()
+      toast(speakReplies ? 'Replies will be read aloud' : 'Replies won’t be read aloud')
+    },
+    yes: () => send('Yes, place it'),
+    new: () => { if (location.hash === '#/genie') { conversationId = null; turns = []; loadError = null; drawHistory(); drawLog() } else location.hash = '#/genie' },
+    add: (el) => busy(el, 'Adding…', () => addDish({ restaurantId: el.dataset.restaurant, restaurantName: el.dataset.place, dishId: el.dataset.dish, name: el.dataset.name })),
+  })
+  return () => { controller?.abort(); listening?.cancel(); stopSpeaking(); stops.forEach((stop) => stop()); off() }
+}

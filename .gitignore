@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env*
+!.env.example
+.mcp.json
+
+# Dataset archive and duplicate CSV exports
+twiggy_genie_v1.zip
+data/source/twiggy_genie_v1/*.csv

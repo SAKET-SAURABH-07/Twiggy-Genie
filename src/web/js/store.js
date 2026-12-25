@@ -1,0 +1,39 @@
+// State shared between screens: who is signed in and what is in the cart. Always a copy of the server's answer.
+import { backend } from './api.js'
+
+export const store = { user: null, cart: null, group: null }
+const listeners = new Set()
+
+export function subscribe(listener) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+const notify = () => listeners.forEach((listener) => listener())
+
+export function setUser(user) {
+  store.user = user
+  if (!user) Object.assign(store, { cart: null, group: null })
+  notify()
+}
+export function setCart(cart) {
+  store.cart = cart
+  notify()
+  return cart
+}
+export const refreshCart = async () => setCart(await backend.cart())
+export function setGroup(group) {
+  store.group = group
+  notify()
+}
+export const cartCount = () => (store.cart?.items ?? []).reduce((total, item) => total + item.quantity, 0)
+
+/** Small notes kept for this tab only, such as a delivery note being typed. */
+export const tabMemory = {
+  get(key) { try { return sessionStorage.getItem(`twiggy.${key}`) } catch { return null } },
+  set(key, value) {
+    try {
+      if (value) sessionStorage.setItem(`twiggy.${key}`, value)
+      else sessionStorage.removeItem(`twiggy.${key}`)
+    } catch { /* a convenience only */ }
+  },
+}
