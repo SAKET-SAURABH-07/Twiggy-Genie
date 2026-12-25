@@ -20,6 +20,7 @@ COPY --from=build /app/dist ./dist
 COPY drizzle ./drizzle
 COPY data/source/twiggy_genie_v1/restaurants.json data/source/twiggy_genie_v1/dishes.json ./data/source/twiggy_genie_v1/
 COPY src/web ./src/web
+COPY start.sh ./
 USER node
 EXPOSE 3000
 CMD ["node", "dist/server/index.js"]

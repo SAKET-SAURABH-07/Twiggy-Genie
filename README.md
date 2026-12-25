@@ -199,8 +199,7 @@ The Docker image builds the app and runs it as a non-root user.
 
 ```bash
 docker build -t twiggy-genie .
-docker run --env-file .env -e HOST=0.0.0.0 -p 3000:3000 twiggy-genie \
-  sh -c "node dist/db/migrate.js && node dist/db/seed-cli.js && exec node dist/server/index.js"
+docker run --env-file .env -e HOST=0.0.0.0 -p 3000:3000 twiggy-genie sh start.sh
 ```
 
 **Render (free instance) and Neon (free), both in Singapore:**

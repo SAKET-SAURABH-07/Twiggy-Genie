@@ -2,7 +2,9 @@
 
 ## Free hosting plan (25 December 2026)
 
-- `render.yaml` uses Render's free instance instead of a paid one. An outside monitor on `/health` keeps it awake. No code change.
+- `render.yaml` uses Render's free instance instead of a paid one. An outside monitor on `/health` keeps it awake. No app code change.
+- The first deployment stopped with exit code 127: Render read the quoted start command as one program name. The start steps are now in
+  `start.sh`.
 
 ## Cart truth and budget approval (25 December 2026)
 

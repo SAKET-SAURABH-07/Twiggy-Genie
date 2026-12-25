@@ -13,7 +13,7 @@ services:
     # Near India and the database. Render cannot change the region of a service once it exists.
     region: singapore
     # Migrations and the catalogue seed are safe to repeat, so every start brings the database up to date.
-    dockerCommand: sh -c "node dist/db/migrate.js && node dist/db/seed-cli.js && exec node dist/server/index.js"
+    dockerCommand: sh start.sh
     # /health, not /health/ready: asking the database every few seconds would keep a free Neon database
     # awake all month and use up its allowance.
     healthCheckPath: /health

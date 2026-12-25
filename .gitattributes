@@ -1,0 +1,2 @@
+# The Docker image runs this file, so it must keep Unix line endings on Windows too.
+*.sh text eol=lf
