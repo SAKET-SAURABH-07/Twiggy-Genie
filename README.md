@@ -113,7 +113,7 @@ flowchart TB
 | MCP server | Typed tools over the services; authenticates every request | Any assistant can order | [`tools.ts`](src/mcp/tools.ts), [`handler.ts`](src/mcp/handler.ts) |
 | Genie | Run the model, execute its tool calls, check its reply | Natural-language ordering | [`genie-service.ts`](src/domain/genie-service.ts), [`mcp-bridge.ts`](src/domain/mcp-bridge.ts) |
 | Domain services | Every rule that matters | One place to enforce, one place to test | [`src/domain`](src/domain) |
-| Database | Source of truth; repeats critical rules as constraints and triggers | A bug in one service cannot corrupt an order | [`schema`](src/db/schema), [`drizzle`](drizzle) |
+| Database | Source of truth; repeats critical rules as constraints and triggers | A second check: illegal status changes and mixed-restaurant orders are refused even if a service has a bug. Requiring a confirmation is checked by the order service, not the database | [`schema`](src/db/schema), [`drizzle`](drizzle) |
 | Simulator | Move orders along the lifecycle | There is no real kitchen or courier | [`simulator-service.ts`](src/domain/simulator-service.ts) |
 | Live events | Services announce changes; open pages receive them over SSE | Tracking and cart updates without refresh | [`live-events.ts`](src/domain/live-events.ts), [`events.ts`](src/api/events.ts) |
 
