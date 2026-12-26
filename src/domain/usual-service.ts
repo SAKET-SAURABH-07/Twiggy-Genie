@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, ne } from 'drizzle-orm'
 import type { Database } from '../db/client.ts'
 import { dishes, orderItems, orders, restaurants } from '../db/schema/index.ts'
 import { rulesFor } from './chat-restrictions.ts'
-import { isDishAllowedByDiet, isDishSafeByAllergens } from './guardrails.ts'
+import { isDishAllowedByDiet, isDishSafeByAllergens, normalizeCity } from './guardrails.ts'
 import { isRestaurantOrderable } from './opening-hours.ts'
 import { requireProfileRow } from './profile-service.ts'
 
@@ -29,10 +29,14 @@ const mostCommon = <T>(values: T[]): T | undefined => {
  */
 export async function getUsual(db: Database, userId: string, now: Date): Promise<UsualDto | null> {
   const profile = await requireProfileRow(db, userId)
+  // Orders from a city they have left are no use: nothing there can be ordered now.
+  const city = normalizeCity(profile.city)
+  if (!city) return null
   const past = await db
     .select({ id: orders.id, restaurantId: orders.restaurantId })
     .from(orders)
-    .where(and(eq(orders.userId, userId), ne(orders.status, 'CANCELLED')))
+    .innerJoin(restaurants, eq(orders.restaurantId, restaurants.id))
+    .where(and(eq(orders.userId, userId), ne(orders.status, 'CANCELLED'), eq(restaurants.city, city)))
     .orderBy(desc(orders.createdAt))
     .limit(30)
   if (past.length === 0) return null

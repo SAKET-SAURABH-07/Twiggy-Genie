@@ -2,7 +2,7 @@ import { backend, setToken } from '../api.js'
 import { icons, pageHead } from '../components.js'
 import { busy, html, onActions, patch, toast } from '../dom.js'
 import { settle } from '../motion.js'
-import { refreshCart, setUser, store, subscribe } from '../store.js'
+import { refreshCart, setUser, store, subscribe, tabMemory } from '../store.js'
 import { allergenChoices, citySelect, dietChoices } from './welcome.js'
 
 const SAVED_MS = 1600
@@ -97,6 +97,8 @@ export function account(root) {
     forget: (button) => place(button, 'Removing…', () => save({ deliveryLocation: null }).catch((error) => toast(error.message, 'error')), 'Location removed'),
     signout: async () => {
       await backend.logout().catch(() => {})
+      // A delivery note belongs to the customer who typed it, not to whoever signs in next in this tab.
+      tabMemory.set('note', null)
       setToken(null)
       setUser(null)
       location.hash = '#/welcome'

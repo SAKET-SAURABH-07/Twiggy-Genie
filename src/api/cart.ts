@@ -6,7 +6,8 @@ import { addItem, clearCart, getCart, MAX_ITEM_QUANTITY, removeItem, updateItem 
 import { parseJsonBody, requireDbPrincipal, runRoute } from './http.ts'
 
 const addItemSchema = z.strictObject({
-  restaurantId: z.string().trim().min(1).max(32),
+  // Optional, as over MCP: a dish belongs to exactly one restaurant.
+  restaurantId: z.string().trim().min(1).max(32).optional(),
   dishId: z.string().trim().min(1).max(32),
   quantity: z.number().int().min(1).max(MAX_ITEM_QUANTITY).default(1),
 })

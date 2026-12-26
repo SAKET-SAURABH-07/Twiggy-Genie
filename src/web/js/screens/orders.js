@@ -95,7 +95,7 @@ function orderDetail(root, id, isNew) {
         <a class="btn secondary" href="#/genie">Ask Genie about this</a></div>
       ${againProblem && html`<div class="note warn again-problem" role="alert" data-again-error><p>${againProblem.text}</p>${againProblem.retry
         ? html`<button class="btn secondary" data-action="again">Try again</button>` : html`<a class="btn secondary" href="#/restaurant/${order.restaurantId}">See the menu</a>`}</div>`}</div>
-      <aside class="side">${bill({ ...order, title: 'Receipt', note: `Confirmed by you, ${when(order.createdAt)}`, items: orderItems(order), footer: html`
+      <aside class="side">${bill({ ...order, title: 'Receipt', note: `Ordered ${when(order.createdAt)}`, items: orderItems(order), footer: html`
         <div class="bill-row"><span><small>Delivering to</small>${order.deliveryAddress}, ${order.deliveryCity}</span></div>
         ${order.deliveryInstructions && html`<div class="bill-row"><span><small>Note</small>${order.deliveryInstructions}</span></div>`}` })}</aside></div>`)
   }

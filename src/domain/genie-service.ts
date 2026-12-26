@@ -733,6 +733,15 @@ export function collectDishRefs(events: GenieToolEvent[], reply: string, max = M
   return [...found.values()].sort((a, b) => score(b) - score(a)).slice(0, max)
 }
 
+/** A message that only picks by position, "add the second one" or "pehla wala add karo". */
+const PLACE_IN_LIST = String.raw`(?:first|second|third|last|1st|2nd|3rd)`
+const BY_POSITION = new RegExp(
+  String.raw`^(?:please\s+)?(?:(?:add|order|get me|give me|i(?:'|’)?ll (?:have|take))\s+(?:the\s+)?${PLACE_IN_LIST}(?:\s+(?:one|dish|option))?|(?:the\s+)?${PLACE_IN_LIST}\s+(?:one|dish|option))(?:\s+to\s+(?:my\s+|the\s+)?cart)?(?:\s+please)?[.!]*$` +
+  String.raw`|^(?:pehl[ai]|pahl[ai]|do?o?sr[ai]|dusr[ai]|te?esr[ai]|पहल[ाी]|दूसर[ाी]|तीसर[ाी])\s+(?:wal[ai]|वाल[ाी])(?:\s+(?:add|order|daal|जोड़|ऐड)?\s*(?:karo|kar ?do|kijiye|दो|करो|कर दो))?[।.!]*$`,
+  'iu',
+)
+export const pointsAtAList = (message: string) => BY_POSITION.test(message.trim())
+
 /** The first dish these results found, as something to offer. */
 function firstFound(events: GenieToolEvent[]): Offer | null {
   const [dish] = collectDishRefs(events, '')
@@ -1179,6 +1188,14 @@ export async function runGenieTurn(
   // The dishes last shown. A question answered below does not show any, so the ones before it still count.
   const lastAssistant = history.findLast((m) => m.role === 'assistant' && !isIngredientAnswer(m.content))
   const shownDishes = lastShownDishes(lastAssistant?.toolCalls)
+  // "Add the first one" with no dishes shown points at nothing, so it is asked about and never guessed.
+  if (shownDishes.length === 0 && saidNow.length === 0 && !asksToCancel && pointsAtAList(trimmedMessage)) {
+    return await answerInCode({
+      English: 'I have not listed any dishes to pick from yet. Which dish would you like, or what do you feel like eating?',
+      Hinglish: 'Maine abhi koi dish list nahi ki hai. Aapko kaunsi dish chahiye, ya kya khane ka mann hai?',
+      Hindi: 'मैंने अभी कोई डिश नहीं दिखाई है। आपको कौन सी डिश चाहिए, या क्या खाने का मन है?',
+    }[replyLanguage(trimmedMessage)], { name: 'dish_question', summary: 'Asked which dish' })
+  }
 
   // What is in a dish is answered in code: always when the data has no label for it, and from the labels when
   // the dishes just shown are meant. No model is asked, so none can leave the warning out.
@@ -1230,7 +1247,11 @@ export async function runGenieTurn(
   // Discover available MCP tools dynamically through the user's authenticated MCP bridge.
   // `place_order` is filtered out by the bridge so the model cannot bypass explicit consent.
   const mcpTools = await mcpBridge.listTools({ includeBlocked: false })
-  const responsesTools = mcpTools.map(mcpToolToLlmTool)
+  // A yes after the order went through has nothing left to agree to. It is still answered, but with no tools,
+  // so it can never be read as a reason to add the same food again.
+  const alreadyPlaced = saidNow.length === 0 && isClearYes(trimmedMessage) && Array.isArray(lastCalls) &&
+    lastCalls.some((call) => (call as { name?: unknown } | null)?.name === 'order_placed')
+  const responsesTools = alreadyPlaced ? [] : mcpTools.map(mcpToolToLlmTool)
 
   // Opening state comes through the same authenticated MCP tools the model uses. If a read fails the
   // turn continues without that line rather than failing the customer's message.
@@ -2370,6 +2391,14 @@ export async function runGenieTurn(
   const remembered = rememberCall()
   if (remember) finalReply = [finalReply, remember.text].filter(Boolean).join('\n\n')
 
+  // When the sentence naming the dish was taken out as a safety promise, the bill would be a bare number.
+  if (preview && proven.safety && !preview.snapshot.items.some((item) => finalReply.includes(item.name.replace(SIZE_WORDS, '')))) {
+    const what = preview.snapshot.items.map((item) => `${item.quantity} × ${item.name}`).join(', ')
+    const from = preview.snapshot.restaurant.name
+    const line = inLanguage(`This order is ${what} from ${from}.`, `Is order mein ${from} se ${what} hai.`, `इस ऑर्डर में ${from} से ${what} है।`)
+    finalReply = [line, finalReply].filter(Boolean).join('\n\n')
+  }
+
   if (options.onEvent) {
     const chunks = finalReply.match(/[^]{1,48}/g) ?? [finalReply]
     for (const chunk of chunks) {
@@ -2377,7 +2406,9 @@ export async function runGenieTurn(
     }
   }
 
+  // After "there are none", a search for something else is not a list the customer saw, so only named dishes count.
   const dishRefs = collectDishRefs(toolEvents, finalReply)
+    .filter((ref) => missing.length === 0 || finalReply.includes(ref.name.replace(SIZE_WORDS, '')))
   const awaitingYes: AwaitingYes | null = preview
     ? { confirmationId: preview.confirmationId, step: asked === 'other' ? 'explicit' : 'confirm', ...(preview.snapshot.request_restrictions ? { requested: preview.snapshot.request_restrictions } : {}) }
     : null

@@ -1087,9 +1087,11 @@ export function listedAllergensText(asked: string[], dishes: Array<{ name: strin
   })
   return [...parts, ...(missing ? [tracesNotice(language)] : [])].join(' ')
 }
-export const tracesNotice = (language: ReplyLanguage) => language === 'English'
-  ? "The restaurant data can't rule out traces, so please ask the restaurant."
-  : 'Restaurant ka data traces ke baare mein nahi batata, isliye restaurant se pooch lijiye.'
+export const tracesNotice = (language: ReplyLanguage) => ({
+  English: "The restaurant data can't rule out traces, so please ask the restaurant.",
+  Hinglish: 'Restaurant ka data traces ke baare mein nahi batata, isliye restaurant se pooch lijiye.',
+  Hindi: 'रेस्टोरेंट के डेटा में traces की जानकारी नहीं है, इसलिए रेस्टोरेंट से पूछ लीजिए।',
+})[language]
 
 /** The fixed warnings above and in the Genie service, in case a model copies one out of the conversation. */
 const SERVER_NOTICES = [
@@ -1097,6 +1099,7 @@ const SERVER_NOTICES = [
   /I can['’]t check dishes for [^:\n]{1,200}: the restaurant data doesn['’]t cover it\.(?:\s+So I can['’]t call any dish safe, and I['’]ll ask you again before placing an order\.)?(?:\s+Please (?:contact the restaurant to check the ingredients and cross-contact|ask the restaurant)\.)?/g,
   /The restaurant data can['’]t rule out traces, so please ask the restaurant\./g,
   /Restaurant ka data traces ke baare mein nahi batata, isliye restaurant se pooch lijiye\./g,
+  /रेस्टोरेंट के डेटा में traces की जानकारी नहीं है, इसलिए रेस्टोरेंट से पूछ लीजिए।/g,
 ]
 /**
  * A model's reply without the server's own warnings. The server alone decides when one is needed and adds it once;

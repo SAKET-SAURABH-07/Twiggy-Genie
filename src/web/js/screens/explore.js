@@ -97,7 +97,7 @@ export function explore(root) {
       ${uncheckedNote(result?.restrictionNotice)}
       ${error ? errorState(error) : !result ? skeletons(6, 'cards') : list.length === 0
         ? html`<div class="empty">${lampScene()}<h2>Nothing matches that here</h2>
-            <p>${result.closedMatches?.length ? `${result.closedMatches[0].name} is closed right now.` : `No dish in ${profile.city} fits this search, your saved preferences and what you told Genie.`}</p>
+            <p>${result.closedMatches?.length ? `${result.closedMatches[0].name} is closed right now.` : `No dish in ${profile.city} fits this search, your saved preferences and what you told Genie${openNow ? ' among the restaurants open right now. Turn off “Open now” to see the rest' : ''}.`}</p>
             <div class="empty-actions"><button class="btn" data-action="reset">Clear search and filters</button><a class="btn accent" href="#/genie">Ask Genie for ideas</a></div></div>`
         : html`<ul class="cards">${list.map(card)}</ul>
             <p class="muted centre">Showing ${list.length} of ${plural(result.total, 'restaurant')}</p>

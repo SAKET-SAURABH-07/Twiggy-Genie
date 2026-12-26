@@ -10,6 +10,7 @@ import {
   type RestaurantSort,
 } from '../domain/catalogue-service.ts'
 import { invalidInput } from '../domain/errors.ts'
+import { requireProfileRow } from '../domain/profile-service.ts'
 import { requireDbPrincipal, runRoute } from './http.ts'
 
 function parseOptionalNumber(raw: string | undefined, name: string): number | undefined {
@@ -46,22 +47,24 @@ function parseCatalogueQuery(url: string): CatalogueQuery {
   if (sortRaw !== undefined && !(RESTAURANT_SORTS as readonly string[]).includes(sortRaw)) {
     throw invalidInput(`Query parameter "sort" must be one of: ${RESTAURANT_SORTS.join(', ')}.`)
   }
-  const vegOnly = parseOptionalBoolean(params.get('vegOnly') ?? params.get('vegetarian') ?? undefined, 'vegOnly')
+  const vegOnly = parseOptionalBoolean(params.get('vegOnly') ?? params.get('vegetarian') ?? params.get('veg') ?? undefined, 'vegOnly')
+  /** The first of these names that was sent. */
+  const first = (...names: string[]) => names.map((name) => params.get(name)).find((value) => value !== null) ?? undefined
 
   return {
     city: params.get('city') ?? undefined,
     cuisine: params.get('cuisine') ?? undefined,
     query: params.get('query') ?? params.get('q') ?? undefined,
     dishQuery: params.get('dishQuery') ?? params.get('dish_query') ?? undefined,
-    minRating: parseOptionalNumber(params.get('minRating') ?? params.get('min_rating') ?? undefined, 'minRating'),
+    minRating: parseOptionalNumber(first('minRating', 'min_rating', 'rating'), 'minRating'),
     priceBand: parseOptionalInteger(params.get('priceBand') ?? params.get('price_band') ?? undefined, 'priceBand', 1, 4),
     isOpen: parseOptionalBoolean(params.get('isOpen') ?? params.get('is_open') ?? undefined, 'isOpen'),
     openNow: parseOptionalBoolean(params.get('openNow') ?? params.get('open_now') ?? undefined, 'openNow'),
     diet: params.get('diet') ?? undefined,
     vegOnly,
     allergens: allergensRaw ? allergensRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
-    maxDishPrice: parseOptionalNumber(params.get('maxDishPrice') ?? params.get('max_price') ?? undefined, 'maxDishPrice'),
-    maxEtaMinutes: parseOptionalNumber(params.get('maxEtaMinutes') ?? params.get('max_eta') ?? undefined, 'maxEtaMinutes'),
+    maxDishPrice: parseOptionalNumber(first('maxDishPrice', 'max_price', 'maxPrice', 'price'), 'maxDishPrice'),
+    maxEtaMinutes: parseOptionalNumber(first('maxEtaMinutes', 'max_eta', 'maxEta', 'eta'), 'maxEtaMinutes'),
     minSpiceLevel: parseOptionalInteger(params.get('minSpiceLevel') ?? params.get('min_spice') ?? undefined, 'minSpiceLevel', 0, 5),
     maxSpiceLevel: parseOptionalInteger(params.get('maxSpiceLevel') ?? params.get('max_spice') ?? undefined, 'maxSpiceLevel', 0, 5),
     dishVegType: dishVegTypeRaw,
@@ -83,7 +86,9 @@ export function createCatalogueRoutes(
       const principal = await requireDbPrincipal(c, verify)
       if (principal instanceof Response) return principal
       const query = parseCatalogueQuery(c.req.url)
-      const result = await searchRestaurants(db, principal.userId, query, clock())
+      // As over MCP: without a city the search is the customer's own, the only one they can order in.
+      const city = query.city ?? (await requireProfileRow(db, principal.userId)).city
+      const result = await searchRestaurants(db, principal.userId, { ...query, city }, clock())
       return c.json(result, 200)
     }),
   )

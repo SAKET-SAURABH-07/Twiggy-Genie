@@ -88,6 +88,9 @@ export function createEventRoutes(db: Database, verify: TokenVerifier, clock: ()
               await stream.writeSSE({ event: 'ping', data: '{"type":"ping"}' })
             }
           }
+        } catch (error) {
+          // Handled here, because the stream helper would otherwise send the error's own text to the browser.
+          console.error('Event stream failed:', error instanceof Error ? error.message : 'unknown error')
         } finally {
           stopListening()
           const left = (openStreams.get(userId) ?? 1) - 1
