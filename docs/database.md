@@ -1,12 +1,8 @@
-# Database foundation (Milestone 1)
+# Database
 
-PostgreSQL + Drizzle ORM foundation for Twiggy Genie. The Phase 0 MCP server
-(`/mcp`, bearer auth, origin validation, `whoami`) still uses `AUTH_TOKENS` from
-the environment and keeps its DB-free behaviour; `createDatabaseTokenVerifier`
-provides an async `auth_tokens`-backed verifier for database-backed endpoints in
-a later milestone. No search, cart or order APIs are implemented here. Pending
-Milestone 2 security/architecture designs are in
-`docs/milestone-2-security-architecture.md`.
+PostgreSQL with Drizzle ORM: 17 tables in 8 migrations. The REST API, the MCP server and Genie all read and write them
+through the same domain services, and database triggers repeat the critical order rules. The overall design is in
+[ARCHITECTURE.md](../ARCHITECTURE.md).
 
 ## Layout
 
@@ -35,7 +31,7 @@ Milestone 2 security/architecture designs are in
 | `tests/db/` | Database-free unit and schema tests |
 | `tests/db/integration/` | PostgreSQL integration tests (need `TEST_DATABASE_URL`) |
 
-## Tables (13)
+## Tables (17)
 
 ### Users and authentication
 
@@ -122,6 +118,9 @@ Cancellation is therefore allowed only before preparation starts. Setting
 `status = 'CANCELLED'` also requires non-empty `cancellation_reason` and a
 `cancelled_at` timestamp; non-cancelled orders must leave both null.
 
+Approvals are rows of their own, in `order_confirmation_approvals`: `NORMAL` or `HIGH_VALUE`, each tied to the hash of
+the exact bill that was shown. They cannot be edited, and an MCP client's claim never creates one.
+
 Order confirmation expiry, ownership and cart-version freshness are enforced in
 the atomic consumption update, and the `order_confirmations_guard` trigger makes
 confirmation snapshots immutable and consumption one-time:
@@ -189,14 +188,13 @@ cause without dumping query parameter values.
 Copy `.env.example` to `.env` and set `DATABASE_URL` (and optionally
 `TEST_DATABASE_URL` for the disposable test database). `.env*` is git-ignored;
 never commit real credentials. `DATABASE_URL` is only read by the migration and
-seed scripts (and Drizzle Kit), while integration tests read `TEST_DATABASE_URL`;
-the Phase 0 MCP server can still start without a database.
+seed scripts (and Drizzle Kit), while integration tests read `TEST_DATABASE_URL`.
 
 ```bash
 npm run db:generate       # generate SQL migrations from src/db/schema (no DB needed)
 npm run db:migrate        # apply pending migrations; validates DATABASE_URL
 npm run db:seed           # validate dataset and idempotently upsert catalogue (needs migrated tables)
-npm test                  # database-free tests: Phase 0 MCP + dataset/schema/env/unit tests
+npm test                  # database-free tests: MCP protocol, dataset, schema, settings and unit tests
 npm run test:integration  # PostgreSQL integration tests; requires TEST_DATABASE_URL
 ```
 
@@ -209,8 +207,8 @@ uses the programmatic Drizzle migrator with a validated URL and closes the pool.
 `npm run test:integration` fails loudly if `TEST_DATABASE_URL` is missing or if
 its database name does not contain `test` as a separate word (so names such as
 `contest` or `latest_prod` are rejected). On each run it drops and recreates the
-`public` and `drizzle` schemas of that disposable database, applies both
-migrations, seeds the catalogue and exercises constraints, triggers, lifecycle
+`public` and `drizzle` schemas of that disposable database, applies every
+migration, seeds the catalogue and exercises constraints, triggers, lifecycle
 transitions, confirmation consumption and cascades. Never point it at a database
 whose data you want to keep.
 

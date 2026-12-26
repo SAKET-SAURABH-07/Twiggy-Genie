@@ -1,5 +1,23 @@
 # Changelog
 
+## Final check against the brief (26 December 2026)
+
+Every feature was run against the live site and the problem statement again. Fixed:
+
+- **"Yes" after an order is placed** could make the model add the same food again. It now gets no tools for that message.
+- **"Add the first one" with no list on screen** picked a dish the customer never saw. Genie now asks which dish.
+- A bill whose only dish name was in a removed safety promise came out as a bare total. It now names the dishes.
+- The traces warning under a Hindi (Devanagari) reply was written in Hinglish.
+- A dish chip could show a dish the reply had just called unavailable.
+- REST search ignored `veg`, `maxPrice`, `rating` and `maxEta` without saying so. All are accepted now, and search without
+  `city` uses the customer's saved city, as MCP already did.
+- `restaurantId` is now optional on `POST /api/cart/items`: the dish already belongs to one restaurant.
+- A failed live-event stream could send an internal error message to the browser.
+- "Your usual" could offer a restaurant in a city the customer has since left.
+- Smaller: the empty search result says when "Open now" hid everything, a receipt no longer says an MCP order was
+  "confirmed by you", and a delivery note is cleared at sign-out.
+- Documents: test logins and feature status in the README, an up-to-date database description.
+
 ## Chats that tried to break Genie (25 December 2026)
 
 64 conversations with the real model, written to break it: orders without consent, diet and allergy pressure, planted

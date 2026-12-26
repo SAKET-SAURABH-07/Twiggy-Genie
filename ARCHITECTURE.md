@@ -250,7 +250,7 @@ time is its slowest dish. The estimate is frozen into the order.
 | Choice | Why | Cost |
 | --- | --- | --- |
 | Genie goes through MCP | One set of rules; the MCP server is exercised by every chat | A few milliseconds per call |
-| No frontend framework | About 2,200 readable lines, no build, nothing to patch | Hand-written redraws |
+| No frontend framework | About 3,400 lines of plain JavaScript, no build, nothing to patch | Hand-written redraws |
 | Server-sent events, not WebSocket | One direction is all that is needed; plain HTTP, reconnects by itself | In-process: one server only |
 | In-memory rate limits | No extra service | Per server; Redis if it ever runs on several |
 | Low reasoning effort | Best measured balance: 3× faster settings missed tool steps | About 5 s for a typical reply |

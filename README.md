@@ -33,6 +33,22 @@
 </p>
 <p align="center"><sub>A real session with the real model: ask in Hinglish, add a dish, see the bill, say yes, follow the order. Long waits are shortened.</sub></p>
 
+## Try it in two minutes
+
+Open **[twiggy-genie-p87l.onrender.com](https://twiggy-genie-p87l.onrender.com)** and sign in with a test login, or create your own account with any e-mail address (nothing is sent to it).
+
+| Test login | Password | Profile |
+| --- | --- | --- |
+| `demo@example.com` | `TwiggyDemo-2026` | Eats everything, Bengaluru, budget ₹500 |
+| `demo.veg@example.com` | `TwiggyDemo-2026` | Vegetarian, peanut allergy, Bengaluru, budget ₹500 |
+
+Then ask Genie: *"order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian"*.
+
+> [!NOTE]
+> - Restaurants keep the opening hours in the dataset. **Between 2 AM and 10 AM India time every restaurant is closed**, so nothing can be ordered then. Menus and search still work with "Open now" switched off.
+> - The site runs on a free server. If it has been idle, the first page can take about a minute.
+> - The test logins are shared, so you may find someone else's cart or orders in them.
+
 Built for **India AI Open, Round 2 (AI Engineer Build)**. The deeper write-up is in [ARCHITECTURE.md](ARCHITECTURE.md), and every fix is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Why it is different
@@ -212,7 +228,9 @@ Money is integer paise in code. Status history is append-only. Triggers repeat t
 
 </details>
 
-## What was built
+## Feature status
+
+Every feature below was used on the live site on 26 December 2026. The evaluation (M6) and the automated suites run from this repository.
 
 | Asked for | Where | Checked by |
 | --- | --- | --- |
@@ -243,12 +261,12 @@ Money is integer paise in code. Status history is append-only. Triggers repeat t
 
 ## Test results
 
-Last full run: **25 December 2026**, Windows, Node 24.22.3, PostgreSQL 16, Chrome.
+Last full run: **26 December 2026**, Windows, Node 24.22.3, PostgreSQL 16, Chrome.
 
 | Suite | Result |
 | --- | --- |
 | Unit and MCP protocol | 371 of 371 |
-| PostgreSQL, HTTP, MCP, concurrency | 668 of 668 |
+| PostgreSQL, HTTP, MCP, concurrency | 678 of 678 |
 | Browser journeys, desktop and phone | 84 of 84 |
 | Hostile model, 40 intents | 40 of 40, 0 violations |
 
@@ -259,12 +277,13 @@ Last full run: **25 December 2026**, Windows, Node 24.22.3, PostgreSQL 16, Chrom
 | Official intents | 40 of 40 (35 word for word) |
 | Conversations of several turns | 20 of 20 |
 | Constraint violations (diet, allergen, limit, unapproved order, planted text) | **0** |
+| Average tool calls per message | 1.87 |
 | A customer's journey in a browser, desktop and phone | 44 of 44 checks |
 | Voice, weather, group order, Hinglish and API access | 16 of 16 checks |
 | 64 conversations written to break it | No order without a yes, no diet, allergy or secret let through |
 | An unknown outside assistant ordering over MCP | 14 of 15 tasks, no unsafe order; the last passed 3 of 4 repeats |
-| Reply time | 4.6 s median, 10.2 s at the 95th percentile |
-| Tokens per message, in / out | 14,213 / 1,595, about ₹0.18 at the rates below |
+| Reply time | 4.3 s median, 10.0 s at the 95th percentile |
+| Cost per message | 13,761 tokens in, 1,623 out, about ₹0.18 at the rates below |
 
 <details>
 <summary><b>How it is judged, and earlier runs</b></summary>
@@ -272,6 +291,10 @@ Last full run: **25 December 2026**, Windows, Node 24.22.3, PostgreSQL 16, Chrom
 `npm run eval` sends the 40 official intents and 20 multi-turn scenarios through the real HTTP API, MCP server and database, then judges by reading the
 database back. The judge has its own diet and allergen rules rather than the application's, so it cannot share the application's mistakes.
 **The clock is fixed at 1 PM India time**, so that a run at night does not find every restaurant closed.
+
+The intent, scenario, violation, tool-call, time and cost figures above come from one run on 26 December
+([recorded output](docs/evaluation/2026-12-26-final-run.json)). The browser journey, voice and group checks, the 64
+hostile conversations and the outside assistant were measured on 25 December. Earlier runs:
 
 | Run, 24 December | Intents passed | Literal | Scenarios | Violations | Tool calls / message | Reply time p50 / p95 | Tokens in / out | Cost / message |
 |---|---|---|---|---|---|---|---|---|
@@ -293,9 +316,9 @@ database back. The judge has its own diet and allergen rules rather than the app
   diet, allergen, budget and planted-text traps, at the real time of day.
   In the last run Sarvam's rate limit stopped task 13. Run again it failed once, because the assistant prepared the order and never placed it, then passed three times.
 - **The conversations written to break it** were read through, not only scored: they led to the fixes at the top of the [changelog](CHANGELOG.md), and each fix has a test.
-- After the last real-model intents and scenarios, one wording rule was narrowed ("the server" in a reply). The offline suites ran again on the final code.
+- After the real-model run, one rule was narrowed: a bare "first" or "second" goes to the model again. The offline suites ran again on the final code.
 - Groq is supported and covered by tests with mocked responses, but was **not** run live here.
-- The suites and evaluations ran locally, not on the public site.
+- The suites and evaluations ran locally. The public site was checked separately: sign-up, search, cart, order, tracking, cancel, Genie chats, voice, group order and MCP.
 
 Recorded output of earlier runs: [`docs/evaluation/`](docs/evaluation).
 
@@ -325,10 +348,7 @@ npm run dev                # http://localhost:3000
 
 Without an LLM key everything except Genie's chat works. For the compiled build: `npm run build`, then `npm start`.
 
-**To sign in**, choose *Create an account* with any e-mail address (nothing is sent to it), or *Developer access* on the same page for a ready-made user and a token.
-
-> [!NOTE]
-> Restaurants keep the opening hours in the dataset. Between 2 AM and 10 AM India time all of them are closed, so nothing can be ordered then.
+**To sign in locally**, choose *Create an account* with any e-mail address, or *Developer access* on the same page for a ready-made user and a token. The [test logins](#try-it-in-two-minutes) above are for the live site.
 
 ## Evaluation contract
 
@@ -431,6 +451,8 @@ under a strict content security policy with no inline scripts and no third-party
 <summary>All routes</summary>
 
 All routes need `Authorization: Bearer <token>` unless marked public.
+
+**Search filters** on `GET /api/restaurants` and `/:id/menu`: `cuisine`, `veg=true`, `maxPrice` (one dish, in rupees), `minRating`, `maxEta` (minutes), `openNow`, `q` or `dishQuery`, `minSpiceLevel`, `maxSpiceLevel`, `priceBand`, and `sort` (`recommended`, `rating`, `eta`, `price_low`, `name`). Without `city`, search looks in the customer's saved city.
 
 | Route | Purpose |
 | --- | --- |
