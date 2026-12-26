@@ -12,6 +12,7 @@ Every feature was run against the live site and the problem statement again. Fix
 - REST search ignored `veg`, `maxPrice`, `rating` and `maxEta` without saying so. All are accepted now, and search without
   `city` uses the customer's saved city, as MCP already did.
 - `restaurantId` is now optional on `POST /api/cart/items`: the dish already belongs to one restaurant.
+- `POST /api/orders/:id/cancel` needed a `reason`, unlike MCP. It can now be left out.
 - A failed live-event stream could send an internal error message to the browser.
 - "Your usual" could offer a restaurant in a city the customer has since left.
 - Smaller: the empty search result says when "Open now" hid everything, a receipt no longer says an MCP order was

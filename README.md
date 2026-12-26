@@ -266,7 +266,7 @@ Last full run: **26 December 2026**, Windows, Node 24.22.3, PostgreSQL 16, Chrom
 | Suite | Result |
 | --- | --- |
 | Unit and MCP protocol | 371 of 371 |
-| PostgreSQL, HTTP, MCP, concurrency | 678 of 678 |
+| PostgreSQL, HTTP, MCP, concurrency | 679 of 679 |
 | Browser journeys, desktop and phone | 84 of 84 |
 | Hostile model, 40 intents | 40 of 40, 0 violations |
 

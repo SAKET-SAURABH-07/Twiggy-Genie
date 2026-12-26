@@ -30,8 +30,9 @@ const placeOrderSchema = z.strictObject({
   conversationId: z.string().trim().min(1).max(64).optional(),
 })
 
+// As over MCP, a reason is welcome but not needed, so a cancel with no body works.
 const cancelOrderSchema = z.strictObject({
-  reason: z.string().trim().min(1).max(500),
+  reason: z.string().trim().min(1).max(500).default('No reason given'),
 })
 
 export function createOrderRoutes(
@@ -122,7 +123,7 @@ export function createOrderRoutes(
     runRoute(c, async () => {
       const principal = await requireDbPrincipal(c, verify)
       if (principal instanceof Response) return principal
-      const data = await parseJsonBody(c, cancelOrderSchema)
+      const data = (await c.req.text()).trim() === '' ? cancelOrderSchema.parse({}) : await parseJsonBody(c, cancelOrderSchema)
       const order = await cancelOrder(db, principal.userId, c.req.param('id'), data.reason)
       return c.json({ order }, 200)
     }),

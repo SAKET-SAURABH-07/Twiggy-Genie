@@ -99,3 +99,18 @@ describe('your usual', () => {
     assert.equal((await api('/api/suggestions', token)).json.usual, null)
   })
 })
+
+describe('REST cancel', () => {
+  test('needs no reason, as over MCP, and still refuses an unknown field', async () => {
+    const token = await newUser()
+    ADD_AND_PREPARE('Shall I place this order?')
+    for (const body of [undefined, {}]) {
+      const first = await chat(token, 'order it for me')
+      const { order } = await chat(token, 'yes', first.conversationId)
+      assert.equal((await api(`/api/orders/${order.id}/cancel`, token, 'POST', { why: 'x' })).status, 400)
+      const done = await api(`/api/orders/${order.id}/cancel`, token, 'POST', body)
+      assert.equal(done.json.order?.status, 'CANCELLED', JSON.stringify(done.json))
+      assert.equal(done.json.order.cancellationReason, 'No reason given')
+    }
+  })
+})
