@@ -40,7 +40,8 @@ Genie has no private door. It uses the public MCP server with the customer's own
 - `group_orders`, `group_members`, `group_items`: who added what through a shared link.
 
 Database triggers repeat the critical rules (legal status changes, one restaurant per cart, history that cannot be
-edited, confirmations dropped when the profile changes), so a bug in one service cannot corrupt an order.
+edited, confirmations dropped when the profile changes), as a second check on the service code. Requiring a confirmation for a
+new order is checked by the order service, not the database.
 Money is integer paise everywhere in code.
 
 ## Placing an order
