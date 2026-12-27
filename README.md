@@ -21,7 +21,7 @@ It has three parts over one dataset of 120 restaurants and 3,000 dishes in six I
 
 The hard part is not connecting a model to an API. It is making sure that a model which misreads, forgets or gets talked into something **still cannot order the wrong food or spend money without a yes**. So the rules live in code and in the database, not in the prompt.
 
-**My role.** I set the scope, used the app as a customer, decided its look and its safety rules (what counts as consent, how allergies that cannot be checked are handled, which words count as an allergen), and approved what was published. Claude Code wrote the code, tests and documents with me. [How that worked](#working-with-claude-code).
+**My role.** I set the scope, used the app as a customer, decided its look and its safety rules (what counts as consent, how allergies that cannot be checked are handled, which words count as an allergen), and approved what was published. Claude Code wrote the code, tests and documents with me. [How I used AI](#ai-usage-log).
 
 <p align="center">
   <img src="docs/images/demo.gif" width="880" alt="A customer asks for something spicy under 300 rupees in Hinglish. Genie shows three dishes, the customer adds one, sees the bill, says yes, and the order is placed and tracked in the chat.">
@@ -44,7 +44,7 @@ Open **[twiggy-genie-p87l.onrender.com](https://twiggy-genie-p87l.onrender.com)*
 
 ## Contents
 
-[Problem](#the-engineering-problem) · [Approach](#my-engineering-approach) · [Architecture](#architecture) · [Decisions](#engineering-decisions) · [MCP server](#mcp-server) · [Genie](#how-genie-works) · [Confirmation and consent](#confirmation-id-and-consent) · [Debugging](#debugging-journey) · [Claude Code](#working-with-claude-code) · [Testing](#testing-and-evaluation) · [Coverage](#requirement-coverage) · [Stack](#stack-and-source-tree) · [Run it](#run-it-locally) · [Deployment](#deployment-and-reliability) · [Limitations](#limitations-and-future-work) · [Lessons](#what-i-learned)
+[Problem](#the-engineering-problem) · [Approach](#my-engineering-approach) · [Architecture](#architecture) · [Decisions](#engineering-decisions) · [MCP server](#mcp-server) · [Genie](#how-genie-works) · [Confirmation and consent](#confirmation-id-and-consent) · [Debugging](#debugging-journey) · [AI usage log](#ai-usage-log) · [Testing](#testing-and-evaluation) · [Coverage](#requirement-coverage) · [Stack](#stack-and-source-tree) · [Run it](#run-it-locally) · [Deployment](#deployment-and-reliability) · [Limitations](#limitations-and-future-work) · [Lessons](#what-i-learned)
 
 ---
 
@@ -402,23 +402,42 @@ Six real problems, each with what is on record about it.
 - **Verification:** [`final-check` tests](tests/db/integration/final-check.integration.test.ts), then repeated on the live site.
 - **Learning:** every new shortcut around the model is new behaviour, and needs the old tests as much as new ones.
 
-## Working with Claude Code
+## AI usage log
 
-Claude Code did a large share of this project, and the commits are co-authored accordingly. It was used to explore architecture, write code and tests, trace root causes, review its own and earlier code, look for security gaps, run regression and browser checks, and write documents.
+I built this by directing AI agents, not by typing every line. Claude Code wrote the code, tests and documents. My work was to decide what to build, set the limits an agent worked within, and accept a result only once it was proved.
 
-What kept that reliable:
-
-- **Decisions with consequences were mine**: scope, what counts as consent, how unchecked allergies behave, which words count as an allergen, the look, and when to push or deploy.
-- **Design notes marked as pending approval** before risky parts were built.
-- **Claims were checked, not trusted.** The evaluation reads the database; "fixed" means a test or a live check.
-- **Tests caught its mistakes**, as in problem 6 above.
-- **A second opinion**: DeepSeek, through Freebuff, ran read-only audits whose findings were checked against the code before anything changed.
-
-| AI tool | Used for |
+| AI tool | What I used it for |
 | --- | --- |
-| Claude Code (Anthropic) | Code, tests, reviews, interface design, documentation |
-| DeepSeek, through Freebuff | Read-only audits and test reports |
-| Sarvam `sarvam-105b` | Part of the product (Genie's replies), and the outside assistant in `eval:mcp` |
+| Claude Code (Anthropic) | Audits, code, tests, reviews, interface design, deployment, documentation |
+| DeepSeek, through Freebuff | An independent, read-only second opinion on Claude Code's work |
+| Sarvam `sarvam-105b` | Inside the product (Genie's replies), and as the outside assistant in `eval:mcp` |
+
+### How I worked
+
+1. **Brief first, code second.** The agent was told to treat the problem statement as the source of truth, and to audit read-only before changing anything.
+2. **Plan, approve, then edit.** For safety and money changes I asked for a plan with no edits, set conditions on it, and approved one step at a time, often naming the only files allowed to change.
+3. **A failing test first.** A fix started with a regression test that failed on the old code. Existing tests could not be weakened to make something pass.
+4. **One model checking another.** DeepSeek audited the work, and Claude Code had to verify each finding against the source before acting on it.
+5. **Gates on risky actions.** No secrets read or copied, backups before edits, and restarts, paid model calls, pushes and deployments waited for my yes.
+6. **Autonomy where it was safe.** Once the rules, tests and limits were in place, I handed over longer stretches of work and reviewed the result.
+
+### Log
+
+| Date (December) | What I directed | How it was checked |
+| --- | --- | --- |
+| 24 | A read-only audit, then allergy, consent and budget safety fixes in numbered steps | Failing tests first, a DeepSeek audit of the corrections, runs with the real model |
+| 25 | Fixes from a customer-journey QA report, a new interface, deployment on Render and Neon, the choice to keep an allergy in the account or only in the chat, an attempt to break Genie | I used the app as a customer; 64 hostile conversations; a remote check of the live site |
+| 26 | A feature-by-feature check against the brief, with no new features | Chats on the live site and the full test suites |
+| 27 | A point-by-point recheck of the brief, and delivery times measured from the typed address | Live MCP checks and the test suites |
+
+### Where my judgement changed the result
+
+- **"Bread" is not treated as gluten.** Gluten-free bread exists, so it counts as something that cannot be checked.
+- **"Suggest" and "show me" must never add to the cart.** Asking is not ordering.
+- **A client's claim is not a customer's approval.** What an MCP client says about consent is recorded as unverified, apart from real approvals.
+- **The customer chooses what is remembered.** "Save to my account" or "Only this chat" was my idea.
+- **I challenged an overclaim the AI had written.** The documents said a bug in one service could not corrupt an order, but the database does not require a confirmation. Both were corrected.
+- **I controlled the cost of the agents.** When a task fanned out into many agents, I stopped it and kept the work with one.
 
 **About the Git history.** Git was added on 25 December. The earlier commits were made that day from dated local backups: each message names the day its snapshot was taken, and the commit time is when it was imported.
 
@@ -435,14 +454,14 @@ What kept that reliable:
 
 ### Results
 
-**Suites, 26 December 2026, commit `2984d19`** (Windows, Node 24.22.3, PostgreSQL 16, Chrome):
+**Suites, 27 December 2026** (Windows, Node 24.22.3, PostgreSQL 16, Chrome):
 
 | Suite | Result |
 | --- | --- |
-| Unit and MCP protocol | 371 of 371 |
+| Unit and MCP protocol | 376 of 376 |
 | Integration | 679 of 679 |
-| Browser | 84 of 84. One animation-timing test failed once and passed when the suite was run again |
-| Hostile model, 40 intents (run just before that commit) | 40 of 40, 0 violations |
+| Browser | 84 of 84. One animation-timing test can fail on timing; it failed once on 26 December and passed on a rerun |
+| Hostile model, 40 intents | 40 of 40, 0 violations |
 
 **M6: live evaluation, 26 December 2026.** Sarvam `sarvam-105b`, reasoning `low`, clock fixed at 1 PM India time. Run once, before commit `6f545a8`; one rule was narrowed afterwards. [Recorded output](docs/evaluation/2026-12-26-final-run.json).
 
@@ -643,7 +662,7 @@ docker run --env-file .env -e HOST=0.0.0.0 -p 3000:3000 twiggy-genie sh start.sh
 
 **Product**
 - No real restaurant, courier or payment. Progress is simulated.
-- Delivery time is an estimate from preparation and straight-line distance; addresses are not geocoded.
+- Delivery time is an estimate from preparation and straight-line distance. It starts from the shared location, or a well-known area named in the address, or else the city centre; addresses are not geocoded to the street.
 - The cart and review pages do not warn about a total above the saved budget. Genie and MCP do.
 - Voice was not tried with a person at a microphone, nor the layout on a physical phone.
 

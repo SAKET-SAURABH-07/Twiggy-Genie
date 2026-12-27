@@ -1,3 +1,4 @@
+import { areaInAddress } from './delivery-areas.ts'
 import type { SupportedCity } from './guardrails.ts'
 
 /**
@@ -9,11 +10,11 @@ import type { SupportedCity } from './guardrails.ts'
  *
  * The customer's point is, in order of preference:
  *   1. `customer_location`: coordinates the customer saved on their profile.
- *   2. `city_centre`: the reference centre of their saved city. An address is free text and this
- *      project has no geocoder, so without coordinates the city centre is the honest stand-in.
+ *   2. `address_area`: the centre of a well-known area named in their typed address (`delivery-areas.ts`).
+ *   3. `city_centre`: the reference centre of their saved city, when the address names no known area.
  *      Every response says which basis was used (`travelBasis`), and all ETAs are estimates.
  */
-export type TravelBasis = 'customer_location' | 'city_centre'
+export type TravelBasis = 'customer_location' | 'address_area' | 'city_centre'
 
 export type GeoPoint = { lat: number; lng: number }
 
@@ -57,13 +58,15 @@ export function isPlausibleDeliveryPoint(point: GeoPoint, city: SupportedCity): 
 }
 
 export function resolveDeliveryOrigin(
-  profile: { deliveryLat: number | null; deliveryLng: number | null },
+  profile: { deliveryAddress?: string; deliveryLat: number | null; deliveryLng: number | null },
   city: SupportedCity,
 ): DeliveryOrigin {
   if (profile.deliveryLat !== null && profile.deliveryLng !== null) {
     const point = { lat: profile.deliveryLat, lng: profile.deliveryLng }
     if (isPlausibleDeliveryPoint(point, city)) return { ...point, basis: 'customer_location' }
   }
+  const area = areaInAddress(profile.deliveryAddress ?? '', city)
+  if (area) return { lat: area.lat, lng: area.lng, basis: 'address_area' }
   return { ...CITY_CENTRES[city], basis: 'city_centre' }
 }
 

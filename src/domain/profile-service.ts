@@ -2,8 +2,9 @@ import { eq } from 'drizzle-orm'
 import type { Database, DatabaseTransaction } from '../db/client.ts'
 import { userProfiles, users } from '../db/schema/index.ts'
 import { AppError, notFound } from './errors.ts'
+import { areaInAddress } from './delivery-areas.ts'
 import { isPlausibleDeliveryPoint, type GeoPoint } from './delivery-eta.ts'
-import { isSupportedDiet, normalizeSupportedAllergens, requireSupportedCity } from './guardrails.ts'
+import { isSupportedDiet, normalizeCity, normalizeSupportedAllergens, requireSupportedCity } from './guardrails.ts'
 import { parseMoneyToPaise } from './money.ts'
 
 export type ProfileDto = {
@@ -14,8 +15,10 @@ export type ProfileDto = {
   dietaryPreference: string
   allergens: string[]
   defaultBudget: string | null
-  /** Saved coordinates used for travel time; null means ETAs are measured from the city centre. */
+  /** Saved coordinates used for travel time; null means the area below, or else the city centre. */
   deliveryLocation: GeoPoint | null
+  /** The known area named in the typed address, if any. */
+  deliveryArea: string | null
 }
 
 export type ProfileUpdateInput = {
@@ -31,6 +34,7 @@ export type ProfileUpdateInput = {
 type DbLike = Database | DatabaseTransaction
 
 function toProfileDto(row: typeof userProfiles.$inferSelect): ProfileDto {
+  const city = normalizeCity(row.city)
   return {
     userId: row.userId,
     name: row.name,
@@ -41,6 +45,7 @@ function toProfileDto(row: typeof userProfiles.$inferSelect): ProfileDto {
     defaultBudget: row.defaultBudget,
     deliveryLocation:
       row.deliveryLat !== null && row.deliveryLng !== null ? { lat: row.deliveryLat, lng: row.deliveryLng } : null,
+    deliveryArea: city ? (areaInAddress(row.deliveryAddress, city)?.name ?? null) : null,
   }
 }
 

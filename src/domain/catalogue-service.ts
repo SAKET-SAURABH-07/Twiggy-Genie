@@ -114,7 +114,7 @@ type RestaurantRow = typeof restaurants.$inferSelect
 type DishRow = typeof dishes.$inferSelect
 
 /** Where deliveries to this customer are measured from. */
-export function deliveryOriginFor(profile: Pick<ProfileRow, 'city' | 'deliveryLat' | 'deliveryLng'>): DeliveryOrigin {
+export function deliveryOriginFor(profile: Pick<ProfileRow, 'city' | 'deliveryAddress' | 'deliveryLat' | 'deliveryLng'>): DeliveryOrigin {
   const city = normalizeCity(profile.city)
   if (!city) throw unprocessable('UNSUPPORTED_CITY', 'The saved city is not supported.')
   return resolveDeliveryOrigin(profile, city)

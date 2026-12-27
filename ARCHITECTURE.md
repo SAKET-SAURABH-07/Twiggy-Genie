@@ -232,8 +232,10 @@ only a note in the reply. Genie had guards for both; other MCP clients did not. 
 ## Delivery time
 
 `preparation + travel`, where travel is straight-line distance × 1.3 (streets are not straight) at 25 km/h
-(`delivery-eta.ts`). The customer's point is their shared location, or the city centre when there is none. A cart's
-time is its slowest dish. The estimate is frozen into the order.
+(`delivery-eta.ts`). The customer's point is their shared location; without one, the centre of a well-known area named in
+their typed address (`delivery-areas.ts`, centres from © OpenStreetMap contributors); without either, the city centre.
+The lookup runs in the app, so no address is sent to an outside service. A cart's time is its slowest dish. The
+estimate is frozen into the order.
 
 ## Security
 

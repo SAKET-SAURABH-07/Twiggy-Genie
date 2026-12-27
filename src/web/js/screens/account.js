@@ -29,7 +29,9 @@ export function account(root) {
           <div class="note" data-place>
             <p>${profile.deliveryLocation
               ? 'Delivery times are measured to the location you shared.'
-              : `Delivery times are measured from the centre of ${profile.city}. Share your location for a closer estimate.`}</p>
+              : profile.deliveryArea
+                ? `Delivery times are measured from ${profile.deliveryArea}, found in your address. Share your location for a closer estimate.`
+                : `Delivery times are measured from the centre of ${profile.city}. Name your area in the address, or share your location, for a closer estimate.`}</p>
             <button type="button" class="btn secondary" data-action="${profile.deliveryLocation ? 'forget' : 'locate'}">${icons.pin}${profile.deliveryLocation ? 'Stop using my location' : 'Use my location'}</button>
           </div></section>
         <section class="panel"><h2>What you spend</h2>

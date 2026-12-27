@@ -1,5 +1,11 @@
 # Changelog
 
+## Delivery time from the typed address (27 December 2026)
+
+- Without a shared location, delivery time was measured from the city centre whatever the address said. A well-known area
+  named in the address ("Indiranagar", "T. Nagar") is now used, with the city centre as the fallback.
+- The README has an AI usage log.
+
 ## Final check against the brief (26 December 2026)
 
 Every feature was run against the live site and the problem statement again. Fixed:
